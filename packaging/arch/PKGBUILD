@@ -1,0 +1,38 @@
+# Maintainer: mastertryce <mastertryce@users.noreply.github.com>
+pkgname=rct-power-control
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Native Qt6 desktop application for monitoring and configuring RCT Power PV inverters and battery storage"
+arch=('x86_64' 'aarch64')
+url="https://github.com/mastertryce/rct-power-control"
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'qt6-svg')
+makedepends=('gcc' 'make')
+source=()
+sha256sums=()
+
+build() {
+    local srcdir_root="${startdir}/../.."
+    mkdir -p "${srcdir}/build"
+    cd "${srcdir}/build"
+    qmake6 "${srcdir_root}/rct-power-control.pro"
+    make -j"$(nproc)"
+}
+
+check() {
+    local srcdir_root="${startdir}/../.."
+    mkdir -p "${srcdir}/build-tests"
+    cd "${srcdir}/build-tests"
+    qmake6 "${srcdir_root}/rct-protocol-tests.pro"
+    make -j"$(nproc)"
+    ./rct-protocol-tests
+}
+
+package() {
+    local srcdir_root="${startdir}/../.."
+    install -Dm755 "${srcdir}/build/rct-power-control" "${pkgdir}/usr/bin/rct-power-control"
+    install -Dm644 "${srcdir_root}/resources/rct-power-control.svg" \
+        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/rct-power-control.svg"
+    install -Dm644 "${srcdir_root}/packaging/rct-power-control.desktop" \
+        "${pkgdir}/usr/share/applications/rct-power-control.desktop"
+}

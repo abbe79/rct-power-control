@@ -1,0 +1,12 @@
+build/
+dist/
+*.o
+*.moc
+moc_*
+qrc_*
+Makefile
+.qmake.stash
+*.pkg.tar.*
+pkg/
+src_pkg/
+*.AppImage
