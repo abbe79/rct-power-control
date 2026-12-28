@@ -45,21 +45,22 @@ Falls `container` noch nicht aktiv ist, installiere das offizielle MikroTik `con
 /interface/bridge/port/add bridge=bridge interface=veth-rct-proxy
 ```
 
-### 3. Umgebungsvariablen anlegen
+### 3. Umgebungsvariablen anlegen (RouterOS ≥ 7.20)
 ```routeros
-/container/envs/add name=rct-proxy key=RCT_UPSTREAM value=192.168.178.100:8899
-/container/envs/add name=rct-proxy key=RCT_LISTEN value=0.0.0.0:8899
-/container/envs/add name=rct-proxy key=RCT_CACHE_MS value=2500
-/container/envs/add name=rct-proxy key=RCT_SLOW_CACHE_MS value=30000
-/container/envs/add name=rct-proxy key=RCT_READ_ONLY value=true
-/container/envs/add name=rct-proxy key=RCT_WRITE_ALLOW_IPS value=192.168.178.10
+/container/envs/add list=rct-proxy key=RCT_UPSTREAM value=192.168.178.100:8899
+/container/envs/add list=rct-proxy key=RCT_LISTEN value=0.0.0.0:8899
+/container/envs/add list=rct-proxy key=RCT_CACHE_MS value=2500
+/container/envs/add list=rct-proxy key=RCT_SLOW_CACHE_MS value=30000
+/container/envs/add list=rct-proxy key=RCT_READ_ONLY value=true
+/container/envs/add list=rct-proxy key=RCT_WRITE_ALLOW_IPS value=192.168.178.10
 ```
+> *Hinweis für ältere RouterOS-Versionen (`< 7.20`):* Verwende hier `name=rct-proxy` statt `list=rct-proxy` und in Schritt 4 `envlist=rct-proxy` statt `envlists=rct-proxy`.
 
 ### 4a. Container direkt aus GHCR laden (empfohlen)
 ```routeros
 /container/config/set registry-url=https://ghcr.io tmpdir=tmp-container
-/container/add remote-image=ghcr.io/mastertryce/rct-proxy:latest \
-  interface=veth-rct-proxy envlist=rct-proxy \
+/container/add remote-image=mastertryce/rct-proxy:latest \
+  interface=veth-rct-proxy envlists=rct-proxy \
   root-dir=rct-proxy-root start-on-boot=yes logging=yes
 ```
 
@@ -68,7 +69,7 @@ Falls `container` noch nicht aktiv ist, installiere das offizielle MikroTik `con
 2. Container importieren:
 ```routeros
 /container/add file=rct-proxy-arm64.tar \
-  interface=veth-rct-proxy envlist=rct-proxy \
+  interface=veth-rct-proxy envlists=rct-proxy \
   root-dir=rct-proxy-root start-on-boot=yes logging=yes
 ```
 
