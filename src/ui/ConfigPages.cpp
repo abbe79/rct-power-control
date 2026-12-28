@@ -1,4 +1,5 @@
 #include "Pages.h"
+#include "PlatformUi.h"
 #include "../features/SnapshotManager.h"
 #include "../rct/RctProtocol.h"
 #include "../rct/RctRegistryData.h"
@@ -127,7 +128,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     noteLbl->setWordWrap(true);
     userLay->addWidget(noteLbl);
     userLay->addStretch();
-    m_tabs->addTab(userTab, QIcon::fromTheme(QStringLiteral("user-identity")), QStringLiteral("Benutzer"));
+    m_tabs->addTab(userTab, themeIcon(QStringLiteral("user-identity")), QStringLiteral("Benutzer"));
 
     // ------------------------------------------------------------------------
     // TAB 2: INSTALLATEUR (INSTALLER)
@@ -140,7 +141,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     auto* ilLay = new QHBoxLayout(m_installerLockBanner);
     auto* ilTxt = new QLabel(QStringLiteral("Installateur-Rechte erforderlich. Diese Parameter betreffen Einspeisebegrenzung (EEG), Anlagenleistung und Kalibrierung."), m_installerLockBanner);
     ilTxt->setWordWrap(true);
-    auto* ilUnlockBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("object-unlocked")), QStringLiteral("Installateur-Modus aktivieren…"), m_installerLockBanner);
+    auto* ilUnlockBtn = new QPushButton(themeIcon(QStringLiteral("object-unlocked")), QStringLiteral("Installateur-Modus aktivieren…"), m_installerLockBanner);
     connect(ilUnlockBtn, &QPushButton::clicked, this, [this] { emit requestElevateRole(AccessRole::Installer); });
     ilLay->addWidget(ilTxt, 1);
     ilLay->addWidget(ilUnlockBtn);
@@ -243,14 +244,14 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     calibForm->addRow(QStringLiteral("Manuelle Aktion:"), stackBtnRow);
     instLay->addWidget(calibGroup);
 
-    auto* flashBtnInst = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")),
+    auto* flashBtnInst = new QPushButton(themeIcon(QStringLiteral("document-save")),
                                          QStringLiteral("Änderungen dauerhaft im WR-Flash sichern (com_service = 5)"), m_installerContainer);
     connect(flashBtnInst, &QPushButton::clicked, this, &SettingsPage::requestSaveFlash);
     instLay->addWidget(flashBtnInst);
     instLay->addStretch();
 
     instRoot->addWidget(m_installerContainer, 1);
-    m_tabs->addTab(instTab, QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Installateur"));
+    m_tabs->addTab(instTab, themeIcon(QStringLiteral("configure")), QStringLiteral("Installateur"));
 
     // ------------------------------------------------------------------------
     // TAB 3: HEIPHOSS / EXPERTE (SERVICE & DEEP CONTROLS)
@@ -267,7 +268,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
                        "(VDE-AR-N 4105), Batterie-Sicherheit oder Garantie beeinträchtigen."),
         m_heiphossLockBanner);
     hlTxt->setWordWrap(true);
-    auto* hlUnlockBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("security-medium")), QStringLiteral("Heiphoss-Modus mit Warnung aktivieren…"), m_heiphossLockBanner);
+    auto* hlUnlockBtn = new QPushButton(themeIcon(QStringLiteral("security-medium")), QStringLiteral("Heiphoss-Modus mit Warnung aktivieren…"), m_heiphossLockBanner);
     connect(hlUnlockBtn, &QPushButton::clicked, this, [this] { emit requestElevateRole(AccessRole::Heiphoss); });
     hlLay->addWidget(hlTxt, 1);
     hlLay->addWidget(hlUnlockBtn);
@@ -283,7 +284,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_flashCyclesLbl = new QLabel(QStringLiteral("Flash Schreibzyklen: — · Löschzyklen: —"), flashBox);
     flLay->addWidget(m_flashCyclesLbl);
 
-    auto* flashBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")),
+    auto* flashBtn = new QPushButton(themeIcon(QStringLiteral("document-save")),
                                      QStringLiteral("RAM-Parameter dauerhaft im Flash sichern (com_service = 5)"), flashBox);
     connect(flashBtn, &QPushButton::clicked, this, &SettingsPage::requestSaveFlash);
     flLay->addWidget(flashBtn);
@@ -311,7 +312,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     heiLay->addStretch();
 
     heiRoot->addWidget(m_heiphossContainer, 1);
-    m_tabs->addTab(heiTab, QIcon::fromTheme(QStringLiteral("dialog-warning")), QStringLiteral("Heiphoss (Experte)"));
+    m_tabs->addTab(heiTab, themeIcon(QStringLiteral("dialog-warning")), QStringLiteral("Heiphoss (Experte)"));
 
     // ------------------------------------------------------------------------
     // TAB 4: ÜBERSCHUSS-RELAIS-ASSISTENT (io_board.*)
@@ -331,9 +332,9 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     relLay->addWidget(relInfo);
 
     auto* tplRow = new QHBoxLayout();
-    auto* sgBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("temperature-warm")),
+    auto* sgBtn = new QPushButton(themeIcon(QStringLiteral("temperature-warm")),
                                   QStringLiteral("Vorlage: SG-Ready Wärmepumpe (1500/300 W · 180 s)"), m_relayContainer);
-    auto* hsBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("utilities-energy-monitor")),
+    auto* hsBtn = new QPushButton(themeIcon(QStringLiteral("utilities-energy-monitor")),
                                   QStringLiteral("Vorlage: Heizstab 2 kW (2200/500 W · 120 s)"), m_relayContainer);
     connect(sgBtn, &QPushButton::clicked, this, [this] {
         m_relayModeCombo->setCurrentIndex(2);
@@ -396,7 +397,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
 
     relLay->addWidget(relBox);
 
-    auto* applyRelayBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")),
+    auto* applyRelayBtn = new QPushButton(themeIcon(QStringLiteral("document-save")),
                                           QStringLiteral("Alle Relais-Parameter mit Diff-Bestätigung schreiben…"), m_relayContainer);
     connect(applyRelayBtn, &QPushButton::clicked, this, [this] {
         QVector<BatchWriteItem> items;
@@ -411,7 +412,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     relLay->addWidget(applyRelayBtn);
     relLay->addStretch();
     relRoot->addWidget(m_relayContainer, 1);
-    m_tabs->addTab(relTab, QIcon::fromTheme(QStringLiteral("switches")), QStringLiteral("Überschuss-Relais"));
+    m_tabs->addTab(relTab, themeIcon(QStringLiteral("switches")), QStringLiteral("Überschuss-Relais"));
 
     // ------------------------------------------------------------------------
     // TAB 5: ZEITPLÄNE (power_mng.schedule[0..9])
@@ -426,8 +427,8 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     schedLay->addWidget(schedInfo);
 
     auto* schedBar = new QHBoxLayout();
-    auto* readSchedBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Aus WR neu lesen"), schedTab);
-    auto* editSchedBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Slot bearbeiten… (Installateur)"), schedTab);
+    auto* readSchedBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Aus WR neu lesen"), schedTab);
+    auto* editSchedBtn = new QPushButton(themeIcon(QStringLiteral("document-edit")), QStringLiteral("Slot bearbeiten… (Installateur)"), schedTab);
     connect(readSchedBtn, &QPushButton::clicked, this, &SettingsPage::requestRefreshSchedules);
     connect(editSchedBtn, &QPushButton::clicked, this, [this] {
         static const quint32 kSchedOids[10] = {
@@ -482,7 +483,7 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
         }
     }
     schedLay->addWidget(m_scheduleTable, 1);
-    m_tabs->addTab(schedTab, QIcon::fromTheme(QStringLiteral("view-calendar-list")), QStringLiteral("Zeitpläne (10 Slots)"));
+    m_tabs->addTab(schedTab, themeIcon(QStringLiteral("view-calendar-list")), QStringLiteral("Zeitpläne (10 Slots)"));
 
     root->addWidget(m_tabs);
     setActiveRole(AccessRole::User);
@@ -579,9 +580,9 @@ OidExplorerPage::OidExplorerPage(QWidget* parent) : QWidget(parent) {
     groups.sort();
     m_groupCombo->addItems(groups);
 
-    auto* readSelBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Auswahl lesen"), this);
+    auto* readSelBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Auswahl lesen"), this);
     auto* readVisBtn = new QPushButton(QStringLiteral("Sichtbare lesen (max. 35)"), this);
-    m_editBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("Wert schreiben… (Heiphoss)"), this);
+    m_editBtn = new QPushButton(themeIcon(QStringLiteral("document-edit")), QStringLiteral("Wert schreiben… (Heiphoss)"), this);
     m_editBtn->setEnabled(false);
 
     bar->addWidget(m_searchEdit, 2);
@@ -766,9 +767,9 @@ BackupLogPage::BackupLogPage(QWidget* parent) : QWidget(parent) {
     auto* bBox = new QGroupBox(QStringLiteral("Automatische Vorher-Backups (vor jedem Schreibvorgang)"), t1);
     auto* bLay = new QVBoxLayout(bBox);
     auto* bCtrl = new QHBoxLayout();
-    auto* refreshBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Aktualisieren"), bBox);
-    auto* restoreBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("Alten Wert wiederherstellen (Rollback)"), bBox);
-    auto* openDirBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("folder-open")), QStringLiteral("Backup-Ordner öffnen"), bBox);
+    auto* refreshBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Aktualisieren"), bBox);
+    auto* restoreBtn = new QPushButton(themeIcon(QStringLiteral("edit-undo")), QStringLiteral("Alten Wert wiederherstellen (Rollback)"), bBox);
+    auto* openDirBtn = new QPushButton(themeIcon(QStringLiteral("folder-open")), QStringLiteral("Backup-Ordner öffnen"), bBox);
     bCtrl->addWidget(refreshBtn);
     bCtrl->addWidget(restoreBtn);
     bCtrl->addWidget(openDirBtn);
@@ -823,7 +824,7 @@ BackupLogPage::BackupLogPage(QWidget* parent) : QWidget(parent) {
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     t1Lay->addWidget(split, 1);
-    tabs->addTab(t1, QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("Einzel-Backups & Live-Protokoll"));
+    tabs->addTab(t1, themeIcon(QStringLiteral("edit-undo")), QStringLiteral("Einzel-Backups & Live-Protokoll"));
 
     // --- Tab 2: Full Config Snapshots & Diff ---
     auto* t2 = new QWidget(tabs);
@@ -834,8 +835,8 @@ BackupLogPage::BackupLogPage(QWidget* parent) : QWidget(parent) {
     auto* capLay = new QHBoxLayout(capBox);
     m_snapLabelEdit = new QLineEdit(capBox);
     m_snapLabelEdit->setPlaceholderText(QStringLiteral("Bezeichnung (z. B. Vor FW-Update 2.4)"));
-    auto* capBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save-as")), QStringLiteral("Komplett-Snapshot erstellen"), capBox);
-    auto* openSnapBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("folder-open")), QStringLiteral("Ordner öffnen"), capBox);
+    auto* capBtn = new QPushButton(themeIcon(QStringLiteral("document-save-as")), QStringLiteral("Komplett-Snapshot erstellen"), capBox);
+    auto* openSnapBtn = new QPushButton(themeIcon(QStringLiteral("folder-open")), QStringLiteral("Ordner öffnen"), capBox);
     connect(capBtn, &QPushButton::clicked, this, [this] {
         const QString lbl = m_snapLabelEdit->text().trimmed().isEmpty()
             ? QStringLiteral("Snapshot_%1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd")))
@@ -859,8 +860,8 @@ BackupLogPage::BackupLogPage(QWidget* parent) : QWidget(parent) {
     cmpRow->addWidget(m_snapBCombo, 1);
     m_onlyDiffCheck = new QCheckBox(QStringLiteral("Nur Unterschiede"), t2);
     cmpRow->addWidget(m_onlyDiffCheck);
-    auto* diffBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-split-left-right")), QStringLiteral("Vergleichen"), t2);
-    auto* restoreSnapBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("Wert aus A wiederherstellen"), t2);
+    auto* diffBtn = new QPushButton(themeIcon(QStringLiteral("view-split-left-right")), QStringLiteral("Vergleichen"), t2);
+    auto* restoreSnapBtn = new QPushButton(themeIcon(QStringLiteral("edit-undo")), QStringLiteral("Wert aus A wiederherstellen"), t2);
     connect(diffBtn, &QPushButton::clicked, this, &BackupLogPage::runSnapshotDiff);
     connect(m_onlyDiffCheck, &QCheckBox::toggled, this, [this](bool) { runSnapshotDiff(); });
     connect(restoreSnapBtn, &QPushButton::clicked, this, [this] {
@@ -893,7 +894,7 @@ BackupLogPage::BackupLogPage(QWidget* parent) : QWidget(parent) {
     m_diffTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     t2Lay->addWidget(m_diffTable, 1);
 
-    tabs->addTab(t2, QIcon::fromTheme(QStringLiteral("view-split-left-right")), QStringLiteral("Komplett-Snapshots & Diff"));
+    tabs->addTab(t2, themeIcon(QStringLiteral("view-split-left-right")), QStringLiteral("Komplett-Snapshots & Diff"));
     root->addWidget(tabs);
 
     refreshBackups();

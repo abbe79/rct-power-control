@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "PlatformUi.h"
 #include "../features/HealthReportGenerator.h"
 #include "../features/SnapshotManager.h"
 #include "../rct/RctProtocol.h"
@@ -68,11 +69,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::buildMenuBar() {
     auto* fileMenu = menuBar()->addMenu(QStringLiteral("&Datei"));
-    auto* reportAct = fileMenu->addAction(QIcon::fromTheme(QStringLiteral("application-pdf")),
+    auto* reportAct = fileMenu->addAction(themeIcon(QStringLiteral("application-pdf")),
                                           QStringLiteral("Gesundheitsbericht exportieren (PDF/HTML)…"));
     connect(reportAct, &QAction::triggered, this, &MainWindow::exportHealthReportDialog);
 
-    auto* snapAct = fileMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as")),
+    auto* snapAct = fileMenu->addAction(themeIcon(QStringLiteral("document-save-as")),
                                         QStringLiteral("Komplett-Snapshot erstellen…"));
     connect(snapAct, &QAction::triggered, this, [this] {
         bool ok = false;
@@ -84,29 +85,31 @@ void MainWindow::buildMenuBar() {
     });
 
     fileMenu->addSeparator();
-    auto* trayAct = fileMenu->addAction(QIcon::fromTheme(QStringLiteral("window-minimize")),
+    auto* trayAct = fileMenu->addAction(themeIcon(QStringLiteral("window-minimize")),
                                         QStringLiteral("In System-Tray minimieren"));
     connect(trayAct, &QAction::triggered, this, [this] {
         if (m_tray && m_tray->isAvailable()) hide();
         else showMinimized();
     });
 
-    auto* quitAct = fileMenu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")),
+    auto* quitAct = fileMenu->addAction(themeIcon(QStringLiteral("application-exit")),
                                         QStringLiteral("Beenden"));
     quitAct->setShortcut(QKeySequence::Quit);
+    quitAct->setMenuRole(QAction::QuitRole); // macOS: application menu, so Cmd+Q really quits
     connect(quitAct, &QAction::triggered, this, [this] {
         m_quitting = true;
         close();
     });
 
     auto* cfgMenu = menuBar()->addMenu(QStringLiteral("&Einstellungen"));
-    auto* alertAct = cfgMenu->addAction(QIcon::fromTheme(QStringLiteral("preferences-desktop-notification")),
+    auto* alertAct = cfgMenu->addAction(themeIcon(QStringLiteral("preferences-desktop-notification")),
                                         QStringLiteral("Tray & Benachrichtigungen…"));
     connect(alertAct, &QAction::triggered, this, &MainWindow::openAlertSettingsDialog);
 
     auto* helpMenu = menuBar()->addMenu(QStringLiteral("&Hilfe"));
-    auto* aboutAct = helpMenu->addAction(QIcon::fromTheme(QStringLiteral("help-about")),
+    auto* aboutAct = helpMenu->addAction(themeIcon(QStringLiteral("help-about")),
                                          QStringLiteral("Über RCT Power Control"));
+    aboutAct->setMenuRole(QAction::AboutRole);
     connect(aboutAct, &QAction::triggered, this, [this] {
         QMessageBox::about(
             this,
@@ -141,7 +144,7 @@ void MainWindow::buildToolbar() {
     m_portSpin->setMaximumWidth(75);
     tb->addWidget(m_portSpin);
 
-    auto* connectBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("network-connect")), QStringLiteral("Verbinden"), tb);
+    auto* connectBtn = new QPushButton(themeIcon(QStringLiteral("network-connect")), QStringLiteral("Verbinden"), tb);
     connect(connectBtn, &QPushButton::clicked, this, [this] {
         saveSettings();
         m_overviewPage->clearChart();
@@ -150,7 +153,7 @@ void MainWindow::buildToolbar() {
     });
     tb->addWidget(connectBtn);
 
-    auto* scanBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-find")), QStringLiteral("LAN-Scan"), tb);
+    auto* scanBtn = new QPushButton(themeIcon(QStringLiteral("edit-find")), QStringLiteral("LAN-Scan"), tb);
     scanBtn->setToolTip(QStringLiteral("Sucht automatisch nach RCT Power Wechselrichtern im lokalen Netzwerk (Port 8899)"));
     connect(scanBtn, &QPushButton::clicked, this, [this] {
         m_statusConnLbl->setText(QStringLiteral("Suche im LAN (Port 8899)…"));
@@ -174,18 +177,18 @@ void MainWindow::buildToolbar() {
     });
     tb->addWidget(m_intervalCombo);
 
-    m_pauseBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-pause")), QStringLiteral("Polling pausieren"), tb);
+    m_pauseBtn = new QPushButton(themeIcon(QStringLiteral("media-playback-pause")), QStringLiteral("Polling pausieren"), tb);
     m_pauseBtn->setCheckable(true);
     m_pauseBtn->setToolTip(QStringLiteral("Pausiert automatische Abfragen, damit Home Assistant oder TV-App ungestört zugreifen können."));
     connect(m_pauseBtn, &QPushButton::toggled, this, [this](bool paused) {
         m_controller->setPollingPaused(paused);
         m_tray->setPausedState(paused);
         m_pauseBtn->setText(paused ? QStringLiteral("Polling fortsetzen") : QStringLiteral("Polling pausieren"));
-        m_pauseBtn->setIcon(QIcon::fromTheme(paused ? QStringLiteral("media-playback-start") : QStringLiteral("media-playback-pause")));
+        m_pauseBtn->setIcon(themeIcon(paused ? QStringLiteral("media-playback-start") : QStringLiteral("media-playback-pause")));
     });
     tb->addWidget(m_pauseBtn);
 
-    auto* syncBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Jetzt lesen"), tb);
+    auto* syncBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Jetzt lesen"), tb);
     connect(syncBtn, &QPushButton::clicked, this, [this] {
         m_controller->requestImmediatePoll(true, true);
     });
@@ -199,9 +202,9 @@ void MainWindow::buildToolbar() {
 
     tb->addWidget(new QLabel(QStringLiteral(" Berechtigung: "), tb));
     m_roleCombo = new QComboBox(tb);
-    m_roleCombo->addItem(QIcon::fromTheme(QStringLiteral("user-identity")), QStringLiteral("Benutzer (User)"), static_cast<int>(AccessRole::User));
-    m_roleCombo->addItem(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Installateur (Installer)"), static_cast<int>(AccessRole::Installer));
-    m_roleCombo->addItem(QIcon::fromTheme(QStringLiteral("dialog-warning")), QStringLiteral("Heiphoss (Experte)"), static_cast<int>(AccessRole::Heiphoss));
+    m_roleCombo->addItem(themeIcon(QStringLiteral("user-identity")), QStringLiteral("Benutzer (User)"), static_cast<int>(AccessRole::User));
+    m_roleCombo->addItem(themeIcon(QStringLiteral("configure")), QStringLiteral("Installateur (Installer)"), static_cast<int>(AccessRole::Installer));
+    m_roleCombo->addItem(themeIcon(QStringLiteral("dialog-warning")), QStringLiteral("Heiphoss (Experte)"), static_cast<int>(AccessRole::Heiphoss));
     connect(m_roleCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
         if (m_updatingRoleCombo) return;
         const auto target = static_cast<AccessRole>(m_roleCombo->itemData(idx).toInt());
@@ -228,7 +231,7 @@ void MainWindow::buildCentralUi() {
     rbLay->setContentsMargins(12, 6, 12, 6);
     m_roleBannerLbl = new QLabel(m_roleBanner);
     m_roleBannerLbl->setWordWrap(true);
-    auto* dropBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("object-locked")), QStringLiteral("Zurück zu Benutzer"), m_roleBanner);
+    auto* dropBtn = new QPushButton(themeIcon(QStringLiteral("object-locked")), QStringLiteral("Zurück zu Benutzer"), m_roleBanner);
     connect(dropBtn, &QPushButton::clicked, this, [this] { trySetRole(AccessRole::User); });
     rbLay->addWidget(m_roleBannerLbl, 1);
     rbLay->addWidget(dropBtn);
@@ -245,7 +248,7 @@ void MainWindow::buildCentralUi() {
     m_sidebar->setFrameShape(QFrame::NoFrame);
 
     auto addNav = [&](const QString& icon, const QString& title) {
-        auto* item = new QListWidgetItem(QIcon::fromTheme(icon), title, m_sidebar);
+        auto* item = new QListWidgetItem(themeIcon(icon), title, m_sidebar);
         item->setSizeHint(QSize(205, 36));
     };
     addNav(QStringLiteral("view-statistics"), QStringLiteral("Übersicht"));

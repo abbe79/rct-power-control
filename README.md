@@ -147,6 +147,14 @@ makepkg -si
 ./uninstall.sh
 ```
 
+### macOS (aus den Quellen, experimentell)
+```bash
+brew install qtbase qtsvg
+./packaging/macos/build-macos.sh
+open dist   # enthält "RCT Power Control.app"
+```
+Das Paket enthält Qt und läuft ohne Homebrew. Es ist nur ad hoc signiert und mit dem Qt aus Homebrew an die macOS-Version des Build-Rechners gebunden, also für den eigenen Mac gedacht. Beim ersten Start fragt macOS nach dem Zugriff auf das lokale Netzwerk.
+
 ### Eigenes universelles AppImage bauen (Docker)
 ```bash
 ./packaging/appimage/build-appimage.sh
