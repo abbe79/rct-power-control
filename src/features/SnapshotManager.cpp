@@ -32,6 +32,7 @@ QVector<quint32> SnapshotManager::curatedConfigOids() {
         // Battery Calibration
         0x93C0C2E2u, // power_mng.bat_calib_reqularity
         0xF393B7B0u, // power_mng.calib_charge_power
+        0xB53DA92Du, // power_mng.calib_discharge_power
         0x672552DCu, // power_mng.bat_calib_days_in_advance
         // Display
         0x29BDA75Fu, // display_struct.brightness
@@ -223,6 +224,7 @@ ConfigSnapshot SnapshotManager::fromTelemetrySnapshot(const TelemetrySnapshot& s
     add(0xFE1AA500u, s.powerReductionRatio);
     add(0x93C0C2E2u, s.batteryCalibIntervalDays);
     add(0xF393B7B0u, s.batteryCalibChargeW);
+    add(0xB53DA92Du, s.batteryCalibDischargeW);
     add(0x672552DCu, s.batteryCalibDaysInAdvance);
     add(0x29BDA75Fu, s.displayBrightness);
     add(0xF247BB16u, s.displayContrast);

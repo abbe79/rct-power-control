@@ -295,6 +295,7 @@ struct TelemetrySnapshot {
     qint64 batteryNextCalibEpoch = 0;
     int batteryCalibIntervalDays = 90;
     float batteryCalibChargeW = 0.0f;
+    float batteryCalibDischargeW = 0.0f;
     QString bmsSerial;
     int bmsSwVersion = 0;
     QVector<BatteryModuleInfo> modules;

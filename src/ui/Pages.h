@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateEdit>
+#include <QDateTimeEdit>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QLabel>
@@ -162,6 +163,8 @@ private:
     QSpinBox* m_calibIntervalSpin = nullptr;
     QSpinBox* m_calibDaysAdvanceSpin = nullptr;
     QDoubleSpinBox* m_calibPowerSpin = nullptr;
+    QDoubleSpinBox* m_calibDischargePowerSpin = nullptr;
+    QDateTimeEdit* m_nextCalibDateEdit = nullptr;
 
     // Relay assistant widgets (io_board.*)
     QWidget* m_relayContainer = nullptr;

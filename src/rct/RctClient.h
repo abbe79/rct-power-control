@@ -4,8 +4,10 @@
 #include "RctTypes.h"
 #include <QMutex>
 #include <QObject>
+#include <QSet>
 #include <QThread>
 #include <QTimer>
+#include <atomic>
 
 class QTcpSocket;
 
@@ -20,6 +22,7 @@ class RctWorker : public QObject {
     Q_OBJECT
 public:
     explicit RctWorker(QObject* parent = nullptr);
+    void beginPriorityOp() { m_priorityPending.fetch_add(1); }
 
 public slots:
     void setTarget(const QString& host, int port);
@@ -35,6 +38,7 @@ public slots:
 
 signals:
     void telemetryUpdated(const rct::TelemetrySnapshot& snapshot);
+    void pollFinished();
     void connectionError(const QString& message);
     void oidsRead(const QVector<rct::OidReadResult>& results);
     void writeCompleted(quint32 oid, bool ok, const QString& message, const QVariant& verifiedValue);
@@ -48,12 +52,14 @@ signals:
 
 private:
     bool openConnection(QTcpSocket& sock, int connectTimeoutMs = 4500);
-    std::optional<QByteArray> readRawOid(QTcpSocket& sock, FrameParser& parser, quint32 oid, int timeoutMs = 2200);
+    std::optional<QByteArray> readRawOid(QTcpSocket& sock, FrameParser& parser, quint32 oid, int timeoutMs = 2200, int maxAttempts = 2, bool abortOnPriority = false);
     std::optional<QByteArray> writeAndReadOid(QTcpSocket& sock, FrameParser& parser, quint32 oid, const QByteArray& payload, int timeoutMs = 4500);
 
     QString m_host = QStringLiteral("192.168.178.100");
     int m_port = 8899;
     TelemetrySnapshot m_lastSnapshot;
+    std::atomic<int> m_priorityPending{0};
+    QSet<quint32> m_unsupportedSlowOids;
 };
 
 /**
@@ -82,6 +88,7 @@ public:
 
 signals:
     void telemetryUpdated(const rct::TelemetrySnapshot& snapshot);
+    void pollFinished();
     void connectionError(const QString& message);
     void oidsRead(const QVector<rct::OidReadResult>& results);
     void writeCompleted(quint32 oid, bool ok, const QString& message, const QVariant& verifiedValue);

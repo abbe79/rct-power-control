@@ -25,6 +25,10 @@ private slots:
         QCOMPARE(findOidByName(QStringLiteral("battery.soc"))->id, 0x959930BFu);
         QVERIFY(findOidByName(QStringLiteral("com_service")) != nullptr);
         QCOMPARE(findOidByName(QStringLiteral("com_service"))->id, 0x8FC89B10u);
+        const RctOidInfo* calibDis = findOidById(0xB53DA92Du);
+        QVERIFY(calibDis != nullptr);
+        QCOMPARE(calibDis->name, QStringLiteral("power_mng.calib_discharge_power"));
+        QCOMPARE(calibDis->responseType, RctDataType::Float);
         QVERIFY(faultDescriptions().size() >= 127);
     }
 
@@ -132,9 +136,13 @@ private slots:
         snap.socStrategyCode = 4;
         auto dec = TariffManager::evaluateAutomation(cfg, priceSlots, snap, nowSec + 120);
         QCOMPARE(dec.action, TariffAction::ForceCharge);
-        QCOMPARE(dec.writes.size(), 2);
-        QCOMPARE(dec.writes[0].value.toInt(), 2);
-        QVERIFY(qAbs(dec.writes[1].value.toDouble() + 2500.0) < 0.1);
+        QCOMPARE(dec.writes.size(), 3);
+        QCOMPARE(dec.writes[0].oid, 0x36A9E9A6u);
+        QCOMPARE(dec.writes[0].value.toBool(), true);
+        QCOMPARE(dec.writes[1].oid, 0xF168B748u);
+        QCOMPARE(dec.writes[1].value.toInt(), 2);
+        QCOMPARE(dec.writes[2].oid, 0xBD008E29u);
+        QVERIFY(qAbs(dec.writes[2].value.toDouble() + 2500.0) < 0.1);
 
         // Tibber parsing
         const QByteArray tibberJson = R"({"data":{"viewer":{"homes":[{"currentSubscription":{"priceInfo":{"today":[{"total":0.285,"energy":0.11,"startsAt":"2026-12-26T12:00:00.000+01:00"}],"tomorrow":[{"total":0.195,"energy":0.05,"startsAt":"2026-12-27T02:00:00.000+01:00"}]}}}]}}})";

@@ -18,6 +18,7 @@
 #include <QTimeZone>
 #include <QVBoxLayout>
 #include <cmath>
+#include <cstring>
 
 namespace rct {
 
@@ -446,7 +447,8 @@ HistoryPage::HistoryPage(QWidget* parent) : QWidget(parent) {
     m_eventStatus = new QLabel(QStringLiteral("Liest logger.error_log_time_stamp direkt aus dem Wechselrichter."), evTab);
     connect(loadEvBtn, &QPushButton::clicked, this, [this] {
         m_eventStatus->setText(QStringLiteral("Lade Ereignis-Log…"));
-        emit requestFetchEventLog(QDateTime::currentSecsSinceEpoch());
+        const QDateTime nowLocal = QDateTime::currentDateTime();
+        emit requestFetchEventLog(nowLocal.toSecsSinceEpoch() + nowLocal.offsetFromUtc() + 3600);
     });
     evCtrl->addWidget(loadEvBtn);
     evCtrl->addWidget(m_eventStatus, 1);
@@ -490,6 +492,20 @@ void HistoryPage::onEventLogLoaded(const QVector<EventLogEntry>& entries, const 
         m_eventStatus->setText(QStringLiteral("Fehler: %1").arg(err));
         return;
     }
+    auto formatEventVal = [](quint32 raw, const RctOidInfo* oidInfo, bool isParamChange) -> QString {
+        if (isParamChange) {
+            float f = 0.0f;
+            std::memcpy(&f, &raw, 4);
+            if (oidInfo && oidInfo->responseType == RctDataType::Float) {
+                return QStringLiteral("%1 (0x%2)").arg(f, 0, 'g', 7).arg(raw, 8, 16, QLatin1Char('0'));
+            }
+            if (!oidInfo && std::isfinite(f) && (raw == 0 || (std::fabs(f) >= 1e-4f && std::fabs(f) <= 1e7f))) {
+                return QStringLiteral("0x%1 (u32=%2 / f=%3)").arg(raw, 8, 16, QLatin1Char('0')).arg(raw).arg(f, 0, 'g', 7);
+            }
+        }
+        return QStringLiteral("0x%1 (%2)").arg(raw, 8, 16, QLatin1Char('0')).arg(raw);
+    };
+
     m_eventStatus->setText(QStringLiteral("%1 Ereigniseinträge geladen.").arg(entries.size()));
     m_eventTable->setRowCount(entries.size());
     for (int i = 0; i < entries.size(); ++i) {
@@ -501,11 +517,12 @@ void HistoryPage::onEventLogLoaded(const QVector<EventLogEntry>& entries, const 
         const RctOidInfo* oid2 = findOidById(e.elem2);
         const QString e2 = oid2 ? QStringLiteral("%1 (0x%2)").arg(oid2->name).arg(e.elem2, 8, 16, QLatin1Char('0'))
                                 : QStringLiteral("0x%1 (%2)").arg(e.elem2, 8, 16, QLatin1Char('0')).arg(e.elem2);
+        const bool isParamChange = (e.entryType == 0x73u);
         m_eventTable->setItem(i, 0, new QTableWidgetItem(ts));
         m_eventTable->setItem(i, 1, new QTableWidgetItem(typeStr));
         m_eventTable->setItem(i, 2, new QTableWidgetItem(e2));
-        m_eventTable->setItem(i, 3, new QTableWidgetItem(QStringLiteral("0x%1 (%2)").arg(e.elem3, 8, 16, QLatin1Char('0')).arg(e.elem3)));
-        m_eventTable->setItem(i, 4, new QTableWidgetItem(QStringLiteral("0x%1 (%2)").arg(e.elem4, 8, 16, QLatin1Char('0')).arg(e.elem4)));
+        m_eventTable->setItem(i, 3, new QTableWidgetItem(formatEventVal(e.elem3, oid2, isParamChange)));
+        m_eventTable->setItem(i, 4, new QTableWidgetItem(formatEventVal(e.elem4, oid2, isParamChange)));
     }
 }
 

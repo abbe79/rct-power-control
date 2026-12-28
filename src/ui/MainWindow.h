@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTimer>
 
 class QCloseEvent;
 
@@ -47,6 +48,7 @@ private:
     RctProxyServer* m_proxyServer = nullptr;
     TariffManager* m_tariffManager = nullptr;
     TrayNotifier* m_tray = nullptr;
+    QTimer* m_postWritePollTimer = nullptr;
     LocalArchive m_archive;
     TelemetrySnapshot m_lastSnapshot;
     AlertSettings m_alertSettings;

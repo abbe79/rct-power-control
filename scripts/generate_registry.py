@@ -15,6 +15,19 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = REPO_ROOT / "src" / "rct" / "RctRegistryData.h"
 
+# Hardware-verified OIDs not yet present in python-rctclient's official registry.
+EXTRA_OIDS = [
+    (
+        0xB53DA92D,
+        "power_mng.calib_discharge_power",
+        "POWER_MNG",
+        "RctDataType::Float",
+        "RctDataType::Float",
+        "W",
+        "Battery discharge power at calibration",
+    ),
+]
+
 
 def cpp_escape(s: str | None) -> str:
     if not s:
@@ -127,18 +140,41 @@ def main() -> None:
         "    static const QVector<RctOidInfo> kOids = {",
     ]
 
+    seen_ids = set()
+    entries = []
     for o in all_objs:
+        seen_ids.add(o.object_id)
         enum_entries = []
         if o.enum_map:
             for k, v in sorted(o.enum_map.items()):
                 enum_entries.append(f'{{{int(k)}, QStringLiteral("{cpp_escape(str(v))}")}}')
         enum_init = "{" + ", ".join(enum_entries) + "}"
-        lines.append(
+        entries.append((
+            o.group.name,
+            o.name,
             f'        RctOidInfo{{0x{o.object_id:08X}u, QStringLiteral("{cpp_escape(o.name)}"), '
             f'QStringLiteral("{cpp_escape(o.group.name)}"), {map_dt(o.request_data_type, DataType)}, '
             f'{map_dt(o.response_data_type, DataType)}, QStringLiteral("{cpp_escape(o.unit)}"), '
-            f'QStringLiteral("{cpp_escape(o.description)}"), {enum_init}}},'
-        )
+            f'QStringLiteral("{cpp_escape(o.description)}"), {enum_init}}},',
+        ))
+
+    extra_added = 0
+    for oid, name, group, req_dt, resp_dt, unit, desc in EXTRA_OIDS:
+        if oid in seen_ids:
+            continue
+        seen_ids.add(oid)
+        extra_added += 1
+        entries.append((
+            group,
+            name,
+            f'        RctOidInfo{{0x{oid:08X}u, QStringLiteral("{cpp_escape(name)}"), '
+            f'QStringLiteral("{cpp_escape(group)}"), {req_dt}, {resp_dt}, '
+            f'QStringLiteral("{cpp_escape(unit)}"), QStringLiteral("{cpp_escape(desc)}"), {{}}}},',
+        ))
+
+    entries.sort(key=lambda t: (t[0], t[1]))
+    for _, _, line in entries:
+        lines.append(line)
 
     lines += [
         "    };",
@@ -181,7 +217,7 @@ def main() -> None:
 
     with out_path.open("w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
-    print(f"Generated {out_path} ({len(all_objs)} OIDs, {len(faults)} fault bits)")
+    print(f"Generated {out_path} ({len(all_objs) + extra_added} OIDs, {len(faults)} fault bits)")
 
 
 if __name__ == "__main__":

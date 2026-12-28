@@ -125,6 +125,7 @@ constexpr quint32 kSocTarget = 0x8B9FF008u;
 constexpr quint32 kNextCalib = 0xB6623608u;
 constexpr quint32 kCalibInterval = 0x93C0C2E2u;
 constexpr quint32 kCalibPower = 0xF393B7B0u;
+constexpr quint32 kCalibDischargePower = 0xB53DA92Du;
 constexpr quint32 kBmsSn = 0x16A1F844u;
 constexpr quint32 kBmsSw = 0x9D785E8Cu;
 
@@ -158,11 +159,20 @@ constexpr quint32 kEGridFeedDay = 0x3C87C4F5u, kEGridFeedMon = 0x65B624ABu, kEGr
 constexpr quint32 kErrorLogTs = 0x6F3876BCu;
 } // namespace oid
 
+namespace {
+struct PriorityGuard {
+    std::atomic<int>& counter;
+    explicit PriorityGuard(std::atomic<int>& c) : counter(c) {}
+    ~PriorityGuard() { counter.fetch_sub(1); }
+};
+} // namespace
+
 RctWorker::RctWorker(QObject* parent) : QObject(parent) {}
 
 void RctWorker::setTarget(const QString& host, int port) {
     m_host = host.trimmed();
     m_port = port;
+    m_unsupportedSlowOids.clear();
     emit logMessage(QStringLiteral("INFO"), QStringLiteral("Ziel gesetzt: %1:%2").arg(m_host).arg(m_port));
 }
 
@@ -175,9 +185,10 @@ bool RctWorker::openConnection(QTcpSocket& sock, int connectTimeoutMs) {
     return true;
 }
 
-std::optional<QByteArray> RctWorker::readRawOid(QTcpSocket& sock, FrameParser& parser, quint32 targetOid, int timeoutMs) {
+std::optional<QByteArray> RctWorker::readRawOid(QTcpSocket& sock, FrameParser& parser, quint32 targetOid, int timeoutMs, int maxAttempts, bool abortOnPriority) {
     const QByteArray tx = RctProtocol::makeReadFrame(targetOid);
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+        if (abortOnPriority && m_priorityPending.load() > 0) return std::nullopt;
         if (sock.state() != QAbstractSocket::ConnectedState) return std::nullopt;
         sock.write(tx);
         if (!sock.waitForBytesWritten(1200)) continue;
@@ -185,8 +196,13 @@ std::optional<QByteArray> RctWorker::readRawOid(QTcpSocket& sock, FrameParser& p
         QElapsedTimer timer;
         timer.start();
         while (timer.elapsed() < timeoutMs) {
+            if (abortOnPriority && m_priorityPending.load() > 0) return std::nullopt;
             const int rem = qMax(100, timeoutMs - static_cast<int>(timer.elapsed()));
-            if (sock.bytesAvailable() == 0 && !sock.waitForReadyRead(rem)) {
+            const int waitSlice = abortOnPriority ? qMin(rem, 120) : rem;
+            if (sock.bytesAvailable() == 0 && !sock.waitForReadyRead(waitSlice)) {
+                if (abortOnPriority && sock.state() == QAbstractSocket::ConnectedState && timer.elapsed() < timeoutMs) {
+                    continue;
+                }
                 break;
             }
             const QByteArray chunk = sock.readAll();
@@ -228,8 +244,18 @@ std::optional<QByteArray> RctWorker::writeAndReadOid(QTcpSocket& sock, FramePars
 }
 
 void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
+    struct PollDoneGuard {
+        RctWorker* self;
+        ~PollDoneGuard() { emit self->pollFinished(); }
+    } doneGuard{this};
+
+    if (m_priorityPending.load() > 0) {
+        return;
+    }
+
     QTcpSocket sock;
     if (!openConnection(sock)) {
+        if (m_priorityPending.load() > 0) return;
         const QString err = QStringLiteral("Verbindung zu %1:%2 fehlgeschlagen: %3")
             .arg(m_host).arg(m_port).arg(sock.errorString());
         emit logMessage(QStringLiteral("ERROR"), err);
@@ -240,9 +266,21 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
     FrameParser parser;
     TelemetrySnapshot s = m_lastSnapshot;
     int okReads = 0;
+    bool inSlowSection = false;
+
+    auto pollRead = [&](quint32 id) -> std::optional<QByteArray> {
+        if (m_priorityPending.load() > 0) return std::nullopt;
+        if (inSlowSection && m_unsupportedSlowOids.contains(id)) return std::nullopt;
+        auto raw = readRawOid(sock, parser, id, 900, 1, true);
+        if (!raw && inSlowSection && okReads >= 5 && m_priorityPending.load() == 0 &&
+            sock.state() == QAbstractSocket::ConnectedState) {
+            m_unsupportedSlowOids.insert(id);
+        }
+        return raw;
+    };
 
     auto readF = [&](quint32 id, float fallback) -> float {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::Float, *raw, &ok);
@@ -250,7 +288,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         return fallback;
     };
     auto readU8 = [&](quint32 id, int fallback) -> int {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::UInt8, *raw, &ok);
@@ -258,7 +296,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         return fallback;
     };
     auto readU16 = [&](quint32 id, int fallback) -> int {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::UInt16, *raw, &ok);
@@ -266,7 +304,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         return fallback;
     };
     auto readI32 = [&](quint32 id, int fallback) -> int {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::Int32, *raw, &ok);
@@ -274,7 +312,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         return fallback;
     };
     auto readU32 = [&](quint32 id, quint32 fallback) -> quint32 {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::UInt32, *raw, &ok);
@@ -282,7 +320,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         return fallback;
     };
     auto readBool = [&](quint32 id, bool fallback) -> bool {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::Bool, *raw, &ok);
@@ -290,7 +328,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         return fallback;
     };
     auto readStr = [&](quint32 id, const QString& fallback) -> QString {
-        auto raw = readRawOid(sock, parser, id);
+        auto raw = pollRead(id);
         if (!raw) return fallback;
         bool ok = false;
         QVariant v = RctProtocol::decodeScalar(RctDataType::String, *raw, &ok);
@@ -348,6 +386,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
     s.tempSink2C = readF(oid::kTempSink2, s.tempSink2C);
 
     if (includeSlow || !s.valid) {
+        inSlowSection = true;
         s.deviceName = readStr(oid::kDeviceName, s.deviceName);
         s.serialNumber = readStr(oid::kInverterSn, s.serialNumber);
         s.firmwareVersion = readStr(oid::kSwVersion, s.firmwareVersion);
@@ -420,6 +459,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         s.batteryNextCalibEpoch = readU32(oid::kNextCalib, static_cast<quint32>(s.batteryNextCalibEpoch));
         s.batteryCalibIntervalDays = static_cast<int>(readU32(oid::kCalibInterval, static_cast<quint32>(s.batteryCalibIntervalDays)));
         s.batteryCalibChargeW = readF(oid::kCalibPower, s.batteryCalibChargeW);
+        s.batteryCalibDischargeW = readF(oid::kCalibDischargePower, s.batteryCalibDischargeW);
         s.bmsSerial = readStr(oid::kBmsSn, s.bmsSerial);
         s.bmsSwVersion = static_cast<int>(readU32(oid::kBmsSw, static_cast<quint32>(s.bmsSwVersion)));
 
@@ -484,14 +524,15 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
     }
 
     // Live per-cell voltages, temperatures & internal resistances (24 cells x N modules!)
-    if (includeLiveCells && !s.modules.isEmpty()) {
+    if (includeLiveCells && !s.modules.isEmpty() && m_priorityPending.load() == 0) {
         for (auto& m : s.modules) {
+            if (m_priorityPending.load() > 0) break;
             if (m.index < 0 || m.index >= 6) continue;
-            auto rawCells = readRawOid(sock, parser, oid::kCellsLive[m.index], 2800);
+            auto rawCells = readRawOid(sock, parser, oid::kCellsLive[m.index], 1800, 1, true);
             if (rawCells) {
                 auto live = RctProtocol::decodeBatteryModuleStatus(*rawCells);
                 if (!live.isEmpty()) {
-                    auto rawRes = readRawOid(sock, parser, oid::kCellsResist[m.index], 2800);
+                    auto rawRes = readRawOid(sock, parser, oid::kCellsResist[m.index], 1800, 1, true);
                     if (rawRes) {
                         auto resist = RctProtocol::decodeBatteryModuleResistance(*rawRes);
                         for (int c = 0; c < live.size() && c < resist.size(); ++c) {
@@ -507,6 +548,10 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
 
     sock.disconnectFromHost();
 
+    if (m_priorityPending.load() > 0) {
+        return;
+    }
+
     if (okReads == 0) {
         const QString err = QStringLiteral("Keine gültigen RCT-Antworten von %1:%2 erhalten.").arg(m_host).arg(m_port);
         emit logMessage(QStringLiteral("WARN"), err);
@@ -521,6 +566,7 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
 }
 
 void RctWorker::readOidList(const QVector<quint32>& oids) {
+    PriorityGuard guard{m_priorityPending};
     QTcpSocket sock;
     if (!openConnection(sock)) {
         emit logMessage(QStringLiteral("ERROR"), QStringLiteral("OID-Abfrage fehlgeschlagen: %1").arg(sock.errorString()));
@@ -558,6 +604,7 @@ void RctWorker::readOidList(const QVector<quint32>& oids) {
 }
 
 void RctWorker::writeParameter(quint32 targetOid, const QVariant& value, const QString& roleName) {
+    PriorityGuard guard{m_priorityPending};
     const RctOidInfo* info = findOidById(targetOid);
     if (!info) {
         emit writeCompleted(targetOid, false, QStringLiteral("Unbekannte OID 0x%1").arg(targetOid, 8, 16, QLatin1Char('0')), {});
@@ -580,7 +627,7 @@ void RctWorker::writeParameter(quint32 targetOid, const QVariant& value, const Q
     // 1. Read old value first for automatic pre-write backup!
     QVariant oldVal;
     QString oldDisp = QStringLiteral("(unbekannt)");
-    if (auto rawOld = readRawOid(sock, parser, targetOid, 2200)) {
+    if (auto rawOld = readRawOid(sock, parser, targetOid, 1400, 1, false)) {
         bool okOld = false;
         oldVal = RctProtocol::decodeScalar(info->responseType, *rawOld, &okOld);
         if (okOld) oldDisp = RctProtocol::formatValue(*info, oldVal);
@@ -608,13 +655,13 @@ void RctWorker::writeParameter(quint32 targetOid, const QVariant& value, const Q
         emit writeCompleted(targetOid, false, QStringLiteral("Senden des Schreib-Frames fehlgeschlagen"), {});
         return;
     }
-    QThread::msleep(120);
+    QThread::msleep(80);
 
     // 3. Read back to verify!
     QVariant verifiedVal;
     QString verifiedDisp;
     bool verifyOk = false;
-    if (auto rawVerify = readRawOid(sock, parser, targetOid, 2500)) {
+    if (auto rawVerify = readRawOid(sock, parser, targetOid, 1600, 1, false)) {
         verifiedVal = RctProtocol::decodeScalar(info->responseType, *rawVerify, &verifyOk);
         if (verifyOk) verifiedDisp = RctProtocol::formatValue(*info, verifiedVal);
     }
@@ -628,6 +675,7 @@ void RctWorker::writeParameter(quint32 targetOid, const QVariant& value, const Q
 }
 
 void RctWorker::writeParameterBatch(const QVector<BatchWriteItem>& items, const QString& roleName) {
+    PriorityGuard guard{m_priorityPending};
     if (items.isEmpty()) {
         emit batchWriteCompleted(true, QStringLiteral("Keine Änderungen zu senden."));
         return;
@@ -660,7 +708,7 @@ void RctWorker::writeParameterBatch(const QVector<BatchWriteItem>& items, const 
         // 1. Pre-write live read + automatic JSON backup
         QVariant oldVal;
         QString oldDisp = QStringLiteral("(unbekannt)");
-        if (auto rawOld = readRawOid(sock, parser, item.oid, 2200)) {
+        if (auto rawOld = readRawOid(sock, parser, item.oid, 1400, 1, false)) {
             bool okOld = false;
             oldVal = RctProtocol::decodeScalar(info->responseType, *rawOld, &okOld);
             if (okOld) oldDisp = RctProtocol::formatValue(*info, oldVal);
@@ -686,11 +734,11 @@ void RctWorker::writeParameterBatch(const QVector<BatchWriteItem>& items, const 
             details.append(QStringLiteral("%1: Senden fehlgeschlagen").arg(info->name));
             continue;
         }
-        QThread::msleep(100);
+        QThread::msleep(80);
 
         // 3. Readback verification
         QString verDisp = backup.newDisplay;
-        if (auto rawVer = readRawOid(sock, parser, item.oid, 2200)) {
+        if (auto rawVer = readRawOid(sock, parser, item.oid, 1600, 1, false)) {
             bool okVer = false;
             QVariant verVal = RctProtocol::decodeScalar(info->responseType, *rawVer, &okVer);
             if (okVer) verDisp = RctProtocol::formatValue(*info, verVal);
@@ -708,6 +756,7 @@ void RctWorker::writeParameterBatch(const QVector<BatchWriteItem>& items, const 
 }
 
 void RctWorker::captureConfigSnapshot(const QVector<quint32>& oids, const QString& label) {
+    PriorityGuard guard{m_priorityPending};
     QTcpSocket sock;
     if (!openConnection(sock)) {
         const QString err = QStringLiteral("Snapshot fehlgeschlagen: %1").arg(sock.errorString());
@@ -757,6 +806,7 @@ void RctWorker::captureConfigSnapshot(const QVector<quint32>& oids, const QStrin
 }
 
 void RctWorker::saveParametersToFlash() {
+    PriorityGuard guard{m_priorityPending};
     // Official RCT flash save command: com_service (0x8FC89B10), Enum value 5 ("Flash parameter")
     const RctOidInfo* comService = findOidByName(QStringLiteral("com_service"));
     if (!comService) {
@@ -791,6 +841,7 @@ void RctWorker::saveParametersToFlash() {
 }
 
 void RctWorker::fetchTimeseries(quint32 loggerOid, qint64 endEpochSec) {
+    PriorityGuard guard{m_priorityPending};
     QTcpSocket sock;
     if (!openConnection(sock)) {
         emit timeseriesReady(loggerOid, {}, QStringLiteral("Verbindung fehlgeschlagen: %1").arg(sock.errorString()));
@@ -817,6 +868,7 @@ void RctWorker::fetchTimeseries(quint32 loggerOid, qint64 endEpochSec) {
 }
 
 void RctWorker::fetchEventLog(qint64 endEpochSec) {
+    PriorityGuard guard{m_priorityPending};
     QTcpSocket sock;
     if (!openConnection(sock)) {
         emit eventLogReady({}, QStringLiteral("Verbindung fehlgeschlagen: %1").arg(sock.errorString()));
@@ -922,6 +974,9 @@ RctController::RctController(QObject* parent) : QObject(parent) {
         m_busy = false;
         emit telemetryUpdated(s);
     });
+    connect(m_worker, &RctWorker::pollFinished, this, [this] {
+        m_busy = false;
+    });
     connect(m_worker, &RctWorker::connectionError, this, [this](const QString& e) {
         m_busy = false;
         emit connectionError(e);
@@ -991,38 +1046,45 @@ void RctController::requestImmediatePoll(bool includeSlow, bool includeLiveCells
 }
 
 void RctController::requestReadOids(const QVector<quint32>& oids) {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "readOidList", Qt::QueuedConnection,
                               Q_ARG(QVector<quint32>, oids));
 }
 
 void RctController::requestWriteParameter(quint32 oid, const QVariant& value, AccessRole role) {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "writeParameter", Qt::QueuedConnection,
                               Q_ARG(quint32, oid), Q_ARG(QVariant, value),
                               Q_ARG(QString, accessRoleName(role)));
 }
 
 void RctController::requestWriteBatch(const QVector<BatchWriteItem>& items, AccessRole role) {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "writeParameterBatch", Qt::QueuedConnection,
                               Q_ARG(QVector<rct::BatchWriteItem>, items),
                               Q_ARG(QString, accessRoleName(role)));
 }
 
 void RctController::requestCaptureSnapshot(const QVector<quint32>& oids, const QString& label) {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "captureConfigSnapshot", Qt::QueuedConnection,
                               Q_ARG(QVector<quint32>, oids),
                               Q_ARG(QString, label));
 }
 
 void RctController::requestSaveFlash() {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "saveParametersToFlash", Qt::QueuedConnection);
 }
 
 void RctController::requestTimeseries(quint32 loggerOid, qint64 endEpochSec) {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "fetchTimeseries", Qt::QueuedConnection,
                               Q_ARG(quint32, loggerOid), Q_ARG(qint64, endEpochSec));
 }
 
 void RctController::requestEventLog(qint64 endEpochSec) {
+    m_worker->beginPriorityOp();
     QMetaObject::invokeMethod(m_worker, "fetchEventLog", Qt::QueuedConnection,
                               Q_ARG(qint64, endEpochSec));
 }

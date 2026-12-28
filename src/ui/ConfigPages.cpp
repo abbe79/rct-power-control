@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QTimeZone>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <cmath>
@@ -204,6 +205,28 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     calibForm->addRow(QStringLiteral("Kalibrier-Ladeleistung:"), makeApplyRow(m_calibPowerSpin, QStringLiteral("Schreiben"), [this] {
         emit requestWrite(0xF393B7B0u, m_calibPowerSpin->value(),
                           QStringLiteral("%1 W").arg(m_snap.batteryCalibChargeW, 0, 'f', 0), AccessRole::Installer);
+    }));
+
+    m_calibDischargePowerSpin = new QDoubleSpinBox(calibGroup);
+    m_calibDischargePowerSpin->setRange(0.0, 10000.0);
+    m_calibDischargePowerSpin->setSingleStep(100.0);
+    m_calibDischargePowerSpin->setSuffix(QStringLiteral(" W"));
+    m_calibDischargePowerSpin->setDecimals(0);
+    calibForm->addRow(QStringLiteral("Kalibrier-Entladeleistung:"), makeApplyRow(m_calibDischargePowerSpin, QStringLiteral("Schreiben"), [this] {
+        emit requestWrite(0xB53DA92Du, m_calibDischargePowerSpin->value(),
+                          QStringLiteral("%1 W").arg(m_snap.batteryCalibDischargeW, 0, 'f', 0), AccessRole::Installer);
+    }));
+
+    m_nextCalibDateEdit = new QDateTimeEdit(calibGroup);
+    m_nextCalibDateEdit->setCalendarPopup(true);
+    m_nextCalibDateEdit->setDisplayFormat(QStringLiteral("dd.MM.yyyy HH:mm"));
+    calibForm->addRow(QStringLiteral("Nächste Kalibrierung (WR-Zeit):"), makeApplyRow(m_nextCalibDateEdit, QStringLiteral("Schreiben"), [this] {
+        const quint32 epoch = static_cast<quint32>(
+            QDateTime(m_nextCalibDateEdit->date(), m_nextCalibDateEdit->time(), QTimeZone(0)).toSecsSinceEpoch());
+        const QString curDisp = m_snap.batteryNextCalibEpoch > 0
+            ? QDateTime::fromSecsSinceEpoch(m_snap.batteryNextCalibEpoch, QTimeZone(0)).toString(QStringLiteral("dd.MM.yyyy HH:mm"))
+            : QStringLiteral("—");
+        emit requestWrite(0xB6623608u, epoch, curDisp, AccessRole::Installer);
     }));
 
     auto* stackBtnRow = new QHBoxLayout();
@@ -499,6 +522,12 @@ void SettingsPage::updateSnapshot(const TelemetrySnapshot& s) {
     if (!m_calibIntervalSpin->hasFocus()) m_calibIntervalSpin->setValue(s.batteryCalibIntervalDays);
     if (!m_calibDaysAdvanceSpin->hasFocus()) m_calibDaysAdvanceSpin->setValue(s.batteryCalibDaysInAdvance);
     if (!m_calibPowerSpin->hasFocus()) m_calibPowerSpin->setValue(s.batteryCalibChargeW);
+    if (!m_calibDischargePowerSpin->hasFocus()) m_calibDischargePowerSpin->setValue(s.batteryCalibDischargeW);
+    if (s.batteryNextCalibEpoch > 0 && !m_nextCalibDateEdit->hasFocus()) {
+        const QDateTime dt = QDateTime::fromSecsSinceEpoch(s.batteryNextCalibEpoch, QTimeZone(0));
+        m_nextCalibDateEdit->setDate(dt.date());
+        m_nextCalibDateEdit->setTime(dt.time());
+    }
 
     if (m_relayModeCombo && !m_relayModeCombo->hasFocus()) {
         int idx = m_relayModeCombo->findData(s.relay.mode);

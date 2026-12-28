@@ -34,6 +34,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_proxyServer = new RctProxyServer(this);
     m_tariffManager = new TariffManager(this);
     m_tray = new TrayNotifier(this);
+    m_postWritePollTimer = new QTimer(this);
+    m_postWritePollTimer->setSingleShot(true);
+    m_postWritePollTimer->setInterval(1200);
+    connect(m_postWritePollTimer, &QTimer::timeout, this, [this] {
+        m_controller->requestImmediatePoll(true, false);
+    });
     m_archive.open();
 
     buildMenuBar();
@@ -104,11 +110,11 @@ void MainWindow::buildMenuBar() {
     connect(aboutAct, &QAction::triggered, this, [this] {
         QMessageBox::about(
             this,
-            QStringLiteral("Über RCT Power Control v1.2.0"),
-            QStringLiteral("<b>RCT Power Control v1.2.0</b><br><br>"
+            QStringLiteral("Über RCT Power Control v1.2.1"),
+            QStringLiteral("<b>RCT Power Control v1.2.1</b><br><br>"
                            "Native C++20 / Qt6 Desktop-Anwendung für RCT Power Wechselrichter &amp; Batteriespeicher "
                            "(lokal über TCP Port 8899, ohne Cloud).<br><br>"
-                           "• 895 offizielle RCT-Register &amp; 96-Zellen-Heatmap<br>"
+                           "• 896 RCT-Register &amp; 96-Zellen-Heatmap<br>"
                            "• Eingebauter RCT-Proxy / Multiplexer (+ ARM64 MikroTik RB5009 Container)<br>"
                            "• 1-Klick-Szenarien, aWATTar/Tibber-Tarife &amp; Euro-Rechner<br>"
                            "• SQLite-Langzeitarchiv, PDF/HTML-Bericht &amp; Komplett-Snapshots<br>"
@@ -348,7 +354,7 @@ void MainWindow::wireSignals() {
         m_backupPage->refreshBackups();
         if (ok) {
             statusBar()->showMessage(msg, 6000);
-            m_controller->requestImmediatePoll(true, false);
+            m_postWritePollTimer->start();
         } else {
             QMessageBox::warning(this, QStringLiteral("Schreibvorgang fehlgeschlagen"), msg);
         }
@@ -358,7 +364,7 @@ void MainWindow::wireSignals() {
         m_backupPage->refreshBackups();
         if (allOk) {
             statusBar()->showMessage(QStringLiteral("Szenario / Batch erfolgreich geschrieben."), 6000);
-            m_controller->requestImmediatePoll(true, false);
+            m_postWritePollTimer->start();
         } else {
             QMessageBox::warning(this, QStringLiteral("Batch-Schreibvorgang unvollständig"), summary);
         }

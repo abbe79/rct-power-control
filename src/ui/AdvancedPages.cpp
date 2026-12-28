@@ -17,6 +17,7 @@
 #include <QTimeZone>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
 
 namespace rct {
 
@@ -317,14 +318,18 @@ void EnergyMgmtPage::triggerPresetById(const QString& presetId) {
         title = QStringLiteral("Szenario: Sommer-Standard");
         items.append({kOidSocMin, 0.07, socMinDisp});
         items.append({kOidSocMax, 0.97, socMaxDisp});
-        items.append({kOidBatPowerExtern, 0.0, extDisp});
+        if (m_snap.socStrategyCode == 2 || std::abs(m_snap.batteryPowerExternW) > 1.0f) {
+            items.append({kOidBatPowerExtern, 0.0, extDisp});
+        }
         items.append({kOidSocStrategy, 4, stratDisp});
         items.append({kOidUseGridPower, false, gridDisp});
     } else if (presetId == QStringLiteral("winter")) {
         title = QStringLiteral("Szenario: Winter-Schonung");
         items.append({kOidSocMin, 0.15, socMinDisp});
         items.append({kOidSocMax, 0.97, socMaxDisp});
-        items.append({kOidBatPowerExtern, 0.0, extDisp});
+        if (m_snap.socStrategyCode == 2 || std::abs(m_snap.batteryPowerExternW) > 1.0f) {
+            items.append({kOidBatPowerExtern, 0.0, extDisp});
+        }
         items.append({kOidSocStrategy, 4, stratDisp});
     } else if (presetId == QStringLiteral("wallbox_hold")) {
         title = QStringLiteral("Szenario: Wallbox / E-Auto (Entladesperre)");
@@ -337,6 +342,7 @@ void EnergyMgmtPage::triggerPresetById(const QString& presetId) {
         items.append({kOidSocStrategy, 4, stratDisp});
     } else if (presetId == QStringLiteral("force_charge")) {
         title = QStringLiteral("Szenario: Netz-Zwangsladung (-2500 W)");
+        items.append({kOidUseGridPower, true, gridDisp});
         items.append({kOidSocStrategy, 2, stratDisp});
         items.append({kOidBatPowerExtern, -2500.0, extDisp});
         role = AccessRole::Installer;

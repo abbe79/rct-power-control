@@ -14,6 +14,7 @@ namespace rct {
 
 namespace {
 constexpr quint32 kOidSocStrategy = 0xF168B748u;
+constexpr quint32 kOidUseGridPower = 0x36A9E9A6u;
 constexpr quint32 kOidBatPowerExtern = 0xBD008E29u;
 } // namespace
 
@@ -150,7 +151,10 @@ TariffDecision TariffManager::evaluateAutomation(const TariffAutomationConfig& c
             .arg(snap.batterySocPct, 0, 'f', 1).arg(cfg.chargeTargetSoc, 0, 'f', 0)
             .arg(qMax(200, cfg.chargePowerW));
 
-        if (snap.socStrategyCode != 2 || std::abs(snap.batteryPowerExternW - targetPowerCharge) > 50.0) {
+        if (!snap.useGridPowerEnable || snap.socStrategyCode != 2 || std::abs(snap.batteryPowerExternW - targetPowerCharge) > 50.0) {
+            if (!snap.useGridPowerEnable) {
+                dec.writes.append({kOidUseGridPower, true, QStringLiteral("false")});
+            }
             dec.writes.append({kOidSocStrategy, 2, QString::number(snap.socStrategyCode)});
             dec.writes.append({kOidBatPowerExtern, targetPowerCharge, QStringLiteral("%1 W").arg(snap.batteryPowerExternW, 0, 'f', 0)});
         }
