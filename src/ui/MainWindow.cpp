@@ -95,7 +95,7 @@ void MainWindow::buildMenuBar() {
     auto* quitAct = fileMenu->addAction(themeIcon(QStringLiteral("application-exit")),
                                         QStringLiteral("Beenden"));
     quitAct->setShortcut(QKeySequence::Quit);
-    quitAct->setMenuRole(QAction::QuitRole); // macOS: application menu, so Cmd+Q really quits
+    quitAct->setMenuRole(QAction::QuitRole); // macOS: moves it to the application menu
     connect(quitAct, &QAction::triggered, this, [this] {
         m_quitting = true;
         close();
