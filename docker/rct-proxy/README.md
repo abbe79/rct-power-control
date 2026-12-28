@@ -2,7 +2,7 @@
 
 `rct-proxy` hält **genau eine** persistente TCP-Verbindung zu deinem RCT Power Wechselrichter und verteilt die Daten gleichzeitig an **Home Assistant**, **RCT Power Control** (Desktop) und weitere Clients.
 
-* **Größe:** ca. **2–3 MB** (`FROM scratch`, statische Go-Binary — passt problemlos in den RB5009-Flash ohne USB-Stick!)
+* **Größe:** ca. **2–3 MB** (`FROM scratch`, statische Go-Binary
 * **RAM-Verbrauch:** ca. **3–5 MB** im Dauerbetrieb
 * **Architekturen:** `linux/arm64` (MikroTik RB5009 / Raspberry Pi) & `linux/amd64`
 * **Protokoll-Features:** CRC16-CCITT (inkl. Odd-Length-Padding), Escape `0x2D`, Priority-Queue für Writes, TTL-Cache (Live + Slow), Request-Coalescing, Auto-Reconnect, Read-Only-Schutz (**lässt alle 45 `logger.*`-Zeitreihen & Fehlerhistorie automatisch durch!**) und optionale IP-Whitelist (`RCT_WRITE_ALLOW_IPS`).
