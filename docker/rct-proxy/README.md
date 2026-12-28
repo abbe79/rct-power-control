@@ -18,7 +18,7 @@
 | `RCT_CACHE_MS` | `2500` | Cache-TTL für schnelle Live-Werte in ms |
 | `RCT_SLOW_CACHE_MS` | `30000` | Cache-TTL für statische Infos/Zähler in ms |
 | `RCT_READ_ONLY` | `true` | Blockiert Konfig-Writes (`logger.*` Abfragen bleiben erlaubt) |
-| `RCT_WRITE_ALLOW_IPS` | *(leer)* | Komma-getrennte IP-Liste, die trotz Read-Only schreiben darf (z. B. dein Linux-PC) |
+| `RCT_WRITE_ALLOW_IPS` | *(leer)* | Komma-getrennte IP-Liste, die trotz Read-Only schreiben darf |
 | `RCT_UPSTREAM_TIMEOUT_MS` | `2500` | Antwort-Timeout zum Wechselrichter in ms |
 | `RCT_STATS_SEC` | `60` | Statistik-Logintervall in Sekunden (`0` = aus) |
 | `RCT_VERBOSE` | `false` | Zeigt jede Client-Verbindung im Log |
