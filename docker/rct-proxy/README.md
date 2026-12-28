@@ -86,7 +86,6 @@ Falls `container` noch nicht aktiv ist, installiere das offizielle MikroTik `con
 
 Trage ab sofort überall einfach **`192.168.178.250:8899`** ein:
 * **Home Assistant (`rct_power`):** Host `192.168.178.250`, Port `8899` (Read-Only geschützt!)
-* **Android TV App:** Host `192.168.178.250`, Port `8899`
 * **RCT Power Control (Desktop):** Host `192.168.178.250`, Port `8899` (Schreibrechte über `RCT_WRITE_ALLOW_IPS` freigegeben!)
 
 ---
