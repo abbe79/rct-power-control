@@ -1,13 +1,16 @@
 #include "AdvancedPages.h"
 #include "../features/HealthReportGenerator.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QNetworkInterface>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTabWidget>
@@ -634,6 +637,297 @@ void AnalyticsPage::rebuildMonthlyView() {
                        : metric == 1 ? QStringLiteral("€")
                        : QStringLiteral("mV");
     m_archiveChart->setSeries(title, unit, pts, true);
+}
+
+// ============================================================================
+// ProxyPage (Embedded Qt6 RCT TCP Proxy / Multiplexer)
+// ============================================================================
+
+ProxyPage::ProxyPage(QWidget* parent) : QWidget(parent) {
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(12, 12, 12, 12);
+    root->setSpacing(10);
+
+    auto* cfgBox = new QGroupBox(QStringLiteral("Eingebauter RCT-Proxy / Multiplexer (1 WR-Verbindung für beliebig viele Clients)"), this);
+    auto* cfgLay = new QVBoxLayout(cfgBox);
+    auto* form = new QFormLayout();
+
+    auto* upRow = new QHBoxLayout();
+    m_upstreamHostEdit = new QLineEdit(QStringLiteral("192.168.178.100"), cfgBox);
+    m_upstreamHostEdit->setPlaceholderText(QStringLiteral("Wechselrichter IP"));
+    m_upstreamPortSpin = new QSpinBox(cfgBox);
+    m_upstreamPortSpin->setRange(1, 65535);
+    m_upstreamPortSpin->setValue(8899);
+    auto* copyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Vom Hauptfenster übernehmen"), cfgBox);
+    connect(copyBtn, &QPushButton::clicked, this, &ProxyPage::requestCopyUpstreamFromMain);
+    upRow->addWidget(m_upstreamHostEdit, 1);
+    upRow->addWidget(new QLabel(QStringLiteral(":"), cfgBox));
+    upRow->addWidget(m_upstreamPortSpin);
+    upRow->addWidget(copyBtn);
+    form->addRow(QStringLiteral("Wechselrichter (Upstream):"), upRow);
+
+    auto* listenRow = new QHBoxLayout();
+    m_listenAddrCombo = new QComboBox(cfgBox);
+    m_listenAddrCombo->addItem(QStringLiteral("0.0.0.0 (Alle LAN-Interfaces)"), QStringLiteral("0.0.0.0"));
+    m_listenAddrCombo->addItem(QStringLiteral("127.0.0.1 (Nur lokal auf diesem PC)"), QStringLiteral("127.0.0.1"));
+    m_listenPortSpin = new QSpinBox(cfgBox);
+    m_listenPortSpin->setRange(1024, 65535);
+    m_listenPortSpin->setValue(8899);
+    listenRow->addWidget(m_listenAddrCombo, 1);
+    listenRow->addWidget(new QLabel(QStringLiteral("Port:"), cfgBox));
+    listenRow->addWidget(m_listenPortSpin);
+    listenRow->addSpacing(12);
+    listenRow->addWidget(new QLabel(QStringLiteral("Live-Cache:"), cfgBox));
+    m_liveCacheSpin = new QSpinBox(cfgBox);
+    m_liveCacheSpin->setRange(0, 30000);
+    m_liveCacheSpin->setSingleStep(500);
+    m_liveCacheSpin->setValue(2500);
+    m_liveCacheSpin->setSuffix(QStringLiteral(" ms"));
+    listenRow->addWidget(m_liveCacheSpin);
+    listenRow->addWidget(new QLabel(QStringLiteral("Slow-Cache:"), cfgBox));
+    m_slowCacheSpin = new QSpinBox(cfgBox);
+    m_slowCacheSpin->setRange(0, 300000);
+    m_slowCacheSpin->setSingleStep(5000);
+    m_slowCacheSpin->setValue(30000);
+    m_slowCacheSpin->setSuffix(QStringLiteral(" ms"));
+    listenRow->addWidget(m_slowCacheSpin);
+    form->addRow(QStringLiteral("Lauschen & Cache:"), listenRow);
+
+    auto* secRow = new QHBoxLayout();
+    m_readOnlyCheck = new QCheckBox(QStringLiteral("Read-Only-Schutz (logger.* Zeitreihen bleiben erlaubt)"), cfgBox);
+    m_readOnlyCheck->setChecked(true);
+    m_allowIpsEdit = new QLineEdit(cfgBox);
+    m_allowIpsEdit->setPlaceholderText(QStringLiteral("Schreib-IP-Whitelist, z. B. 127.0.0.1, 192.168.178.10"));
+    secRow->addWidget(m_readOnlyCheck);
+    secRow->addSpacing(10);
+    secRow->addWidget(new QLabel(QStringLiteral("Schreiben erlaubt für:"), cfgBox));
+    secRow->addWidget(m_allowIpsEdit, 1);
+    form->addRow(QStringLiteral("Sicherheit:"), secRow);
+    cfgLay->addLayout(form);
+
+    auto* actRow = new QHBoxLayout();
+    m_toggleBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("network-server")), QStringLiteral("Proxy starten"), cfgBox);
+    m_toggleBtn->setMinimumHeight(34);
+    m_routeSelfCheck = new QCheckBox(QStringLiteral("Diese Desktop-App automatisch über den lokalen Proxy (127.0.0.1) verbinden"), cfgBox);
+    m_routeSelfCheck->setChecked(true);
+    actRow->addWidget(m_toggleBtn);
+    actRow->addSpacing(12);
+    actRow->addWidget(m_routeSelfCheck);
+    actRow->addStretch();
+    cfgLay->addLayout(actRow);
+
+    auto* addrRow = new QHBoxLayout();
+    addrRow->addWidget(new QLabel(QStringLiteral("Verbindungsadresse:"), cfgBox));
+    m_localEndpointLbl = new QLabel(cfgBox);
+    m_localEndpointLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QFont epFont(QStringLiteral("monospace"));
+    epFont.setStyleHint(QFont::Monospace);
+    epFont.setBold(true);
+    m_localEndpointLbl->setFont(epFont);
+    auto* copyEpBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Kopieren"), cfgBox);
+    connect(copyEpBtn, &QPushButton::clicked, this, [this] {
+        if (!m_primaryEndpoint.isEmpty()) {
+            QGuiApplication::clipboard()->setText(m_primaryEndpoint);
+        }
+    });
+    addrRow->addWidget(m_localEndpointLbl);
+    addrRow->addWidget(copyEpBtn);
+    addrRow->addStretch();
+    cfgLay->addLayout(addrRow);
+    root->addWidget(cfgBox);
+
+    // KPI Row
+    auto* kpiRow = new QHBoxLayout();
+    kpiRow->setSpacing(8);
+    auto makeKpi = [&](const QString& title, QLabel** outVal) {
+        auto* card = new QGroupBox(title, this);
+        auto* cl = new QVBoxLayout(card);
+        auto* v = new QLabel(QStringLiteral("—"), card);
+        QFont vf = v->font();
+        vf.setPointSize(13);
+        vf.setBold(true);
+        v->setFont(vf);
+        cl->addWidget(v);
+        *outVal = v;
+        kpiRow->addWidget(card, 1);
+    };
+    makeKpi(QStringLiteral("Proxy-Status"), &m_stateVal);
+    makeKpi(QStringLiteral("WR-Upstream"), &m_upstreamVal);
+    makeKpi(QStringLiteral("Clients"), &m_clientsVal);
+    makeKpi(QStringLiteral("Cache-Hit-Rate"), &m_hitsVal);
+    makeKpi(QStringLiteral("Ø WR-Latenz"), &m_latencyVal);
+    makeKpi(QStringLiteral("Blockierte Writes"), &m_blockedVal);
+    root->addLayout(kpiRow);
+
+    // Client Table
+    auto* clBox = new QGroupBox(QStringLiteral("Aktive Proxy-Clients"), this);
+    auto* clLay = new QVBoxLayout(clBox);
+    m_clientTable = new QTableWidget(0, 5, clBox);
+    m_clientTable->setHorizontalHeaderLabels({
+        QStringLiteral("Client (IP:Port)"), QStringLiteral("Verbunden seit"),
+        QStringLiteral("Anfragen"), QStringLiteral("Cache-Hits / Coalesced"), QStringLiteral("Blockierte Writes")
+    });
+    m_clientTable->verticalHeader()->setVisible(false);
+    m_clientTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_clientTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_clientTable->setAlternatingRowColors(true);
+    clLay->addWidget(m_clientTable, 1);
+    root->addWidget(clBox, 1);
+
+    connect(m_toggleBtn, &QPushButton::clicked, this, [this] {
+        if (m_running) {
+            emit requestStopProxy();
+        } else {
+            emit requestStartProxy(proxyConfig(), m_routeSelfCheck->isChecked());
+        }
+    });
+
+    auto pushLiveCfg = [this] {
+        if (!m_loadingCfg && m_running) {
+            emit requestLiveConfigUpdate(proxyConfig());
+        }
+    };
+    connect(m_listenAddrCombo, &QComboBox::currentIndexChanged, this, [this](int) { updateLocalEndpointLabel(); });
+    connect(m_listenPortSpin, &QSpinBox::valueChanged, this, [this](int) { updateLocalEndpointLabel(); });
+    connect(m_liveCacheSpin, &QSpinBox::valueChanged, this, [pushLiveCfg](int) { pushLiveCfg(); });
+    connect(m_slowCacheSpin, &QSpinBox::valueChanged, this, [pushLiveCfg](int) { pushLiveCfg(); });
+    connect(m_readOnlyCheck, &QCheckBox::toggled, this, [pushLiveCfg](bool) { pushLiveCfg(); });
+    connect(m_allowIpsEdit, &QLineEdit::editingFinished, this, [pushLiveCfg] { pushLiveCfg(); });
+
+    setRunningState(false, 0);
+}
+
+void ProxyPage::updateLocalEndpointLabel() {
+    if (!m_localEndpointLbl) return;
+    const quint16 port = (m_running && m_boundPort > 0)
+        ? m_boundPort
+        : static_cast<quint16>(m_listenPortSpin->value());
+    const QString listenAddr = m_listenAddrCombo->currentData().toString();
+
+    if (listenAddr == QStringLiteral("127.0.0.1")) {
+        m_primaryEndpoint = QStringLiteral("127.0.0.1:%1").arg(port);
+        m_localEndpointLbl->setText(m_primaryEndpoint);
+        return;
+    }
+
+    QStringList lanEps;
+    for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces()) {
+        if (!(iface.flags() & QNetworkInterface::IsUp) || (iface.flags() & QNetworkInterface::IsLoopBack)) continue;
+        const QString name = iface.name();
+        if (name.startsWith(QStringLiteral("docker")) || name.startsWith(QStringLiteral("br-")) ||
+            name.startsWith(QStringLiteral("virbr")) || name.startsWith(QStringLiteral("veth"))) continue;
+        for (const QNetworkAddressEntry& entry : iface.addressEntries()) {
+            const QHostAddress ip = entry.ip();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol) continue;
+            lanEps.append(QStringLiteral("%1:%2").arg(ip.toString()).arg(port));
+        }
+    }
+    lanEps.removeDuplicates();
+
+    if (lanEps.isEmpty()) {
+        m_primaryEndpoint = QStringLiteral("127.0.0.1:%1").arg(port);
+        m_localEndpointLbl->setText(m_primaryEndpoint);
+    } else {
+        m_primaryEndpoint = lanEps.first();
+        m_localEndpointLbl->setText(lanEps.join(QStringLiteral("  |  ")));
+    }
+}
+
+ProxyConfig ProxyPage::proxyConfig() const {
+    ProxyConfig c;
+    c.upstreamHost = m_upstreamHostEdit->text().trimmed();
+    c.upstreamPort = m_upstreamPortSpin->value();
+    c.listenAddress = m_listenAddrCombo->currentData().toString();
+    c.listenPort = m_listenPortSpin->value();
+    c.liveCacheMs = m_liveCacheSpin->value();
+    c.slowCacheMs = m_slowCacheSpin->value();
+    c.readOnly = m_readOnlyCheck->isChecked();
+    for (const QString& part : m_allowIpsEdit->text().split(',', Qt::SkipEmptyParts)) {
+        const QString t = part.trimmed();
+        if (!t.isEmpty()) c.writeAllowIps.append(t);
+    }
+    return c;
+}
+
+void ProxyPage::setProxyConfig(const ProxyConfig& cfg) {
+    m_loadingCfg = true;
+    m_upstreamHostEdit->setText(cfg.upstreamHost);
+    m_upstreamPortSpin->setValue(cfg.upstreamPort);
+    const int idx = m_listenAddrCombo->findData(cfg.listenAddress);
+    if (idx >= 0) m_listenAddrCombo->setCurrentIndex(idx);
+    m_listenPortSpin->setValue(cfg.listenPort);
+    m_liveCacheSpin->setValue(cfg.liveCacheMs);
+    m_slowCacheSpin->setValue(cfg.slowCacheMs);
+    m_readOnlyCheck->setChecked(cfg.readOnly);
+    m_allowIpsEdit->setText(cfg.writeAllowIps.join(QStringLiteral(", ")));
+    m_loadingCfg = false;
+}
+
+void ProxyPage::setUpstreamFields(const QString& host, int port) {
+    m_upstreamHostEdit->setText(host.trimmed());
+    m_upstreamPortSpin->setValue(port);
+}
+
+bool ProxyPage::connectAppThroughProxy() const {
+    return m_routeSelfCheck->isChecked();
+}
+
+void ProxyPage::setConnectAppThroughProxy(bool enabled) {
+    m_routeSelfCheck->setChecked(enabled);
+}
+
+void ProxyPage::setRunningState(bool running, quint16 boundPort) {
+    m_running = running;
+    m_boundPort = running ? boundPort : 0;
+    m_upstreamHostEdit->setEnabled(!running);
+    m_upstreamPortSpin->setEnabled(!running);
+    m_listenAddrCombo->setEnabled(!running);
+    m_listenPortSpin->setEnabled(!running);
+    m_routeSelfCheck->setEnabled(!running);
+    updateLocalEndpointLabel();
+
+    if (running) {
+        m_toggleBtn->setText(QStringLiteral("Proxy stoppen"));
+        m_toggleBtn->setIcon(QIcon::fromTheme(QStringLiteral("media-playback-stop")));
+        m_stateVal->setText(QStringLiteral("Aktiv (:%1)").arg(boundPort));
+    } else {
+        m_toggleBtn->setText(QStringLiteral("Proxy starten"));
+        m_toggleBtn->setIcon(QIcon::fromTheme(QStringLiteral("network-server")));
+        m_stateVal->setText(QStringLiteral("Gestoppt"));
+        m_upstreamVal->setText(QStringLiteral("—"));
+        m_clientsVal->setText(QStringLiteral("0"));
+        m_hitsVal->setText(QStringLiteral("0 %"));
+        m_latencyVal->setText(QStringLiteral("—"));
+        m_blockedVal->setText(QStringLiteral("0"));
+        m_clientTable->setRowCount(0);
+    }
+}
+
+void ProxyPage::updateStats(const ProxyStats& stats) {
+    if (!stats.running) {
+        setRunningState(false, 0);
+        return;
+    }
+    m_stateVal->setText(QStringLiteral("Aktiv (:%1)").arg(stats.boundPort));
+    m_upstreamVal->setText(stats.upstreamConnected ? QStringLiteral("Verbunden") : QStringLiteral("Warte / Reconnect"));
+    m_clientsVal->setText(QString::number(stats.clients.size()));
+    const double hitPct = stats.totalRequests > 0
+        ? (static_cast<double>(stats.cacheHits) / static_cast<double>(stats.totalRequests) * 100.0)
+        : 0.0;
+    m_hitsVal->setText(QStringLiteral("%1 % (%2/%3)").arg(hitPct, 0, 'f', 0).arg(stats.cacheHits).arg(stats.totalRequests));
+    m_latencyVal->setText(stats.avgLatencyMs > 0.01 ? QStringLiteral("%1 ms").arg(stats.avgLatencyMs, 0, 'f', 1) : QStringLiteral("—"));
+    m_blockedVal->setText(QString::number(stats.blockedWrites));
+
+    m_clientTable->setRowCount(stats.clients.size());
+    for (int i = 0; i < stats.clients.size(); ++i) {
+        const auto& c = stats.clients[i];
+        const QString since = QDateTime::fromMSecsSinceEpoch(c.connectedAtMs).toString(QStringLiteral("HH:mm:ss"));
+        m_clientTable->setItem(i, 0, new QTableWidgetItem(QStringLiteral("%1:%2").arg(c.peerIp).arg(c.peerPort)));
+        m_clientTable->setItem(i, 1, new QTableWidgetItem(since));
+        m_clientTable->setItem(i, 2, new QTableWidgetItem(QString::number(c.requests)));
+        m_clientTable->setItem(i, 3, new QTableWidgetItem(QString::number(c.cacheHits)));
+        m_clientTable->setItem(i, 4, new QTableWidgetItem(QString::number(c.blockedWrites)));
+    }
 }
 
 } // namespace rct

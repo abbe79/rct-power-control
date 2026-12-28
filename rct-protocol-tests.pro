@@ -11,6 +11,7 @@ HEADERS += \
     src/rct/RctTypes.h \
     src/rct/RctRegistryData.h \
     src/rct/RctProtocol.h \
+    src/rct/RctProxyServer.h \
     src/features/TariffManager.h \
     src/features/LocalArchive.h \
     src/features/HealthReportGenerator.h \
@@ -18,6 +19,7 @@ HEADERS += \
 
 SOURCES += \
     src/rct/RctProtocol.cpp \
+    src/rct/RctProxyServer.cpp \
     src/features/TariffManager.cpp \
     src/features/LocalArchive.cpp \
     src/features/HealthReportGenerator.cpp \

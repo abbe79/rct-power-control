@@ -12,6 +12,7 @@ HEADERS += \
     src/rct/RctProtocol.h \
     src/rct/ConfigBackupManager.h \
     src/rct/RctClient.h \
+    src/rct/RctProxyServer.h \
     src/features/TariffManager.h \
     src/features/LocalArchive.h \
     src/features/HealthReportGenerator.h \
@@ -27,6 +28,7 @@ SOURCES += \
     src/rct/RctProtocol.cpp \
     src/rct/ConfigBackupManager.cpp \
     src/rct/RctClient.cpp \
+    src/rct/RctProxyServer.cpp \
     src/features/TariffManager.cpp \
     src/features/LocalArchive.cpp \
     src/features/HealthReportGenerator.cpp \

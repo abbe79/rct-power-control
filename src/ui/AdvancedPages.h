@@ -2,6 +2,7 @@
 
 #include "../features/LocalArchive.h"
 #include "../features/TariffManager.h"
+#include "../rct/RctProxyServer.h"
 #include "../rct/RctTypes.h"
 #include "ChartsAndFlow.h"
 #include <QCheckBox>
@@ -10,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QWidget>
@@ -102,6 +104,55 @@ private:
     QComboBox* m_metricCombo = nullptr;
     TimeseriesChart* m_archiveChart = nullptr;
     QTableWidget* m_monthlyTable = nullptr;
+};
+
+// 10. Built-in RCT TCP Proxy / Multiplexer Control Page
+class ProxyPage : public QWidget {
+    Q_OBJECT
+public:
+    explicit ProxyPage(QWidget* parent = nullptr);
+
+    ProxyConfig proxyConfig() const;
+    void setProxyConfig(const ProxyConfig& cfg);
+    void setUpstreamFields(const QString& host, int port);
+    bool connectAppThroughProxy() const;
+    void setConnectAppThroughProxy(bool enabled);
+    void setRunningState(bool running, quint16 boundPort);
+    void updateStats(const ProxyStats& stats);
+
+signals:
+    void requestStartProxy(const ProxyConfig& cfg, bool routeAppThroughProxy);
+    void requestStopProxy();
+    void requestLiveConfigUpdate(const ProxyConfig& cfg);
+    void requestCopyUpstreamFromMain();
+
+private:
+    QLineEdit* m_upstreamHostEdit = nullptr;
+    QSpinBox* m_upstreamPortSpin = nullptr;
+    QComboBox* m_listenAddrCombo = nullptr;
+    QSpinBox* m_listenPortSpin = nullptr;
+    QSpinBox* m_liveCacheSpin = nullptr;
+    QSpinBox* m_slowCacheSpin = nullptr;
+    QCheckBox* m_readOnlyCheck = nullptr;
+    QLineEdit* m_allowIpsEdit = nullptr;
+    QCheckBox* m_routeSelfCheck = nullptr;
+    QPushButton* m_toggleBtn = nullptr;
+    QLabel* m_localEndpointLbl = nullptr;
+    QString m_primaryEndpoint;
+    quint16 m_boundPort = 0;
+
+    QLabel* m_stateVal = nullptr;
+    QLabel* m_upstreamVal = nullptr;
+    QLabel* m_clientsVal = nullptr;
+    QLabel* m_hitsVal = nullptr;
+    QLabel* m_latencyVal = nullptr;
+    QLabel* m_blockedVal = nullptr;
+    QTableWidget* m_clientTable = nullptr;
+
+    void updateLocalEndpointLabel();
+
+    bool m_running = false;
+    bool m_loadingCfg = false;
 };
 
 } // namespace rct

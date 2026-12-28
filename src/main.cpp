@@ -7,7 +7,7 @@
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("RCT Power Control"));
-    app.setApplicationVersion(QStringLiteral("1.1.0"));
+    app.setApplicationVersion(QStringLiteral("1.2.0"));
     app.setOrganizationName(QStringLiteral("RCTPowerDesktop"));
     app.setDesktopFileName(QStringLiteral("rct-power-control"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/rct-power-control.svg")));
@@ -21,6 +21,7 @@ int main(int argc, char* argv[]) {
     qRegisterMetaType<rct::BatchWriteItem>();
     qRegisterMetaType<QVector<rct::BatchWriteItem>>();
     qRegisterMetaType<rct::ConfigSnapshot>();
+    qRegisterMetaType<rct::ProxyStats>();
 
     rct::MainWindow w;
     w.show();

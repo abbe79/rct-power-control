@@ -23,7 +23,7 @@ Lokal über TCP Port `8899` · 100 % ohne Cloud · Optimiert für KDE Plasma 6 &
 
 ---
 
-## Ansichten & Funktionsumfang (v1.1.0)
+## Ansichten & Funktionsumfang
 
 <table>
   <tr>
@@ -105,6 +105,7 @@ Lokal über TCP Port `8899` · 100 % ohne Cloud · Optimiert für KDE Plasma 6 &
 ## Highlights im Detail
 
 * **Kein Cloud-Zwang:** Direkte Kommunikation über das native RCT-Power-Binärprotokoll (TCP Port `8899`) inkl. automatischem **LAN-Scan**, **Polling-Pause** und **Netzwerk-/Datenschutz-Check** (`wifi.*`, `net.*`).
+* **Eingebauter RCT-Proxy & 24/7-Container (ARM64 / AMD64):** Multiplexed genau **1 Verbindung** zum Wechselrichter für Home Assistant, Android TV & Desktop-App gleichzeitig — mit TTL-Cache, Request-Coalescing, Read-Only-Modus (`logger.*`-Abfragen bleiben erlaubt), IP-Whitelist und eigener LAN-IP-Anzeige inkl. Kopieren-Button. Zusätzlich als winziger **2,3 MB `FROM scratch`-Container** (`ghcr.io/mastertryce/rct-proxy:latest`) inkl. [MikroTik RB5009 Anleitung](docker/rct-proxy/README.md).
 * **KDE System-Tray & Desktop-Benachrichtigungen:** Live-SOC-% Badge auf dem Tray-Icon, Schnellmenü (*Polling pausieren*, *Szenario wechseln*) und konfigurierbare Hinweise bei Störungen, Netzausfall (`is_grid`), Derating, Zell-Drift oder PV-Überschuss.
 * **Energiemanagement & Tarife:** 5 **1-Klick-Batterie-Szenarien** (*Sommer-Standard*, *Winter-Schonung*, *Wallbox/Entladesperre*, *Notstrom-Reserve 80 %*, *Netz-Zwangsladung*) sowie **aWATTar DE/AT & Tibber** Stundenpreise mit optionaler Automatik (Standard: **AUS**).
 * **Euro-Rechner & SQLite-Langzeitarchiv:** Berechnet Ersparnis, Einspeisevergütung, Akku-Vorteil und Amortisation 100 % lokal und speichert Tages-/Monatsverläufe inkl. Zell-Spread dauerhaft in SQLite (mit CSV-Export).
@@ -150,6 +151,13 @@ makepkg -si
 ```bash
 ./packaging/appimage/build-appimage.sh
 ```
+
+### Option 4: 24/7 RCT-Proxy Container (MikroTik RB5009 ARM64 / Docker)
+```bash
+# Multi-Arch Image (linux/arm64 & linux/amd64):
+docker pull ghcr.io/mastertryce/rct-proxy:latest
+```
+Oder Offline-Tarball `rct-proxy-arm64.tar` aus den Releases laden — vollständige RouterOS-7- & Docker-Compose-Anleitung unter [docker/rct-proxy/README.md](docker/rct-proxy/README.md).
 
 ---
 

@@ -60,6 +60,11 @@ public:
 
     static QByteArray makeReadFrame(quint32 oid);
     static QByteArray makeWriteFrame(quint32 oid, const QByteArray& payload, bool longWrite = false);
+    static QByteArray makeResponseFrame(quint32 oid, const QByteArray& payload, bool longResponse = false);
+
+    // Proxy classification helpers
+    static bool isReadOnlyAllowedWriteOid(quint32 oid);
+    static bool isSlowCacheOid(quint32 oid);
 
     // Encode user value into big-endian RCT wire payload
     static std::optional<QByteArray> encodeValue(RctDataType type, const QVariant& value);

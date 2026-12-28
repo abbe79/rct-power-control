@@ -1,6 +1,7 @@
 #include "RctProtocol.h"
 #include "RctRegistryData.h"
 
+#include <QSet>
 #include <QtEndian>
 #include <cstring>
 
@@ -77,6 +78,61 @@ QByteArray RctProtocol::makeWriteFrame(quint32 oid, const QByteArray& payload, b
     raw.append(static_cast<char>((crc >> 8) & 0xFF));
     raw.append(static_cast<char>(crc & 0xFF));
     return escapeAndWrap(raw);
+}
+
+QByteArray RctProtocol::makeResponseFrame(quint32 oid, const QByteArray& payload, bool longResponse) {
+    const int totalLen = 4 + payload.size();
+    const bool useLong = longResponse || totalLen > 255;
+
+    QByteArray raw;
+    raw.reserve(8 + payload.size());
+    raw.append(static_cast<char>(useLong ? Command::LongResponse : Command::Response));
+    if (useLong) {
+        raw.append(static_cast<char>((totalLen >> 8) & 0xFF));
+        raw.append(static_cast<char>(totalLen & 0xFF));
+    } else {
+        raw.append(static_cast<char>(totalLen & 0xFF));
+    }
+    raw.append(static_cast<char>((oid >> 24) & 0xFF));
+    raw.append(static_cast<char>((oid >> 16) & 0xFF));
+    raw.append(static_cast<char>((oid >> 8) & 0xFF));
+    raw.append(static_cast<char>(oid & 0xFF));
+    raw.append(payload);
+
+    const quint16 crc = crc16(raw);
+    raw.append(static_cast<char>((crc >> 8) & 0xFF));
+    raw.append(static_cast<char>(crc & 0xFF));
+    return escapeAndWrap(raw);
+}
+
+bool RctProtocol::isReadOnlyAllowedWriteOid(quint32 oid) {
+    const RctOidInfo* info = findOidById(oid);
+    if (!info) return false;
+    // RCT uses WRITE commands to query logger.* timeseries and event log tables.
+    return info->responseType == RctDataType::Timeseries ||
+           info->responseType == RctDataType::EventTable;
+}
+
+bool RctProtocol::isSlowCacheOid(quint32 oid) {
+    static const QSet<quint32> kSlowOids = {
+        0xEBC62737u, 0x7924ABD9u, 0xDDD1C2D0u, 0xBF9B6042u, // device name, SN, SW versions
+        0x16A1F844u, 0x9D785E8Cu,                           // BMS SN & SW
+        0xFBF6D834u, 0x99396810u, 0x73489528u, 0x257B7612u, 0x4E699086u, 0x162491E8u, // module SNs
+        0xA6C4FD4Au, 0x0CFA8BC4u, 0x5BA122A5u, 0x89B25F4Bu, 0x5A9EEFF0u, 0x2A30A97Eu, // stack cycles
+        0x6388556Cu, 0xA54C4685u, 0xC8BA1729u, 0x086C75B0u, 0xA40906BFu, 0xEEA3F59Bu, // stack SW
+        0x81AE960Bu, 0x7AB9B045u, 0xAF64D0FEu, 0xBD55D796u, 0xFC724A9Eu, 0x68EEFD3Du, // DC energy totals
+        0x10970E9Du, 0xC0CC81B6u, 0xB1EF67CEu,                                        // AC energy totals
+        0xF0BE6429u, 0xC7D3B479u, 0xEFF4B537u,                                        // load energy totals
+        0x126ABC86u, 0xDE17F021u, 0x62FBE7DCu,                                        // grid load totals
+        0x65B624ABu, 0x26EFFC2Fu, 0x44D4C533u,                                        // grid feed totals
+        0x46892579u, 0x96E32D11u,                                                     // flash wear
+    };
+    if (kSlowOids.contains(oid)) return true;
+    const RctOidInfo* info = findOidById(oid);
+    if (!info) return false;
+    return info->group == QStringLiteral("WIFI") ||
+           info->group == QStringLiteral("DISPLAY_STRUCT") ||
+           info->name.startsWith(QStringLiteral("power_mng.schedule["));
 }
 
 void FrameParser::reset() {

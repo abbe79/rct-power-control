@@ -3,9 +3,12 @@
 #include "features/SnapshotManager.h"
 #include "features/TariffManager.h"
 #include "rct/RctProtocol.h"
+#include "rct/RctProxyServer.h"
 #include "rct/RctRegistryData.h"
 
 #include <QDateTime>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest/QtTest>
@@ -228,6 +231,99 @@ private slots:
         m.liveCells = {{0, 3305, 22, 0, 1.1}, {1, 3342, 23, 0, 1.3}};
         s.modules.append(m);
         QCOMPARE(s.maxCellSpreadMv(), 37);
+    }
+
+    void testProxyServerMultiplexingCacheAndReadOnly() {
+        // Spin up mock RCT inverter on localhost ephemeral port
+        QTcpServer mockInverter;
+        QVERIFY(mockInverter.listen(QHostAddress::LocalHost, 0));
+        int upstreamReads = 0;
+        int upstreamWrites = 0;
+        quint32 lastWriteOid = 0;
+        QByteArray socPayload = *RctProtocol::encodeValue(RctDataType::Float, 0.72);
+        FrameParser mockParser;
+        connect(&mockInverter, &QTcpServer::newConnection, this, [&] {
+            QTcpSocket* s = mockInverter.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [s, &mockParser, &upstreamReads, &upstreamWrites, &lastWriteOid, &socPayload] {
+                const auto frames = mockParser.feed(s->readAll());
+                for (const auto& f : frames) {
+                    if (!f.crcOk) continue;
+                    if (f.command == static_cast<quint8>(Command::Read)) {
+                        ++upstreamReads;
+                        s->write(RctProtocol::makeResponseFrame(f.oid, socPayload));
+                    } else if (f.command == static_cast<quint8>(Command::Write)) {
+                        ++upstreamWrites;
+                        lastWriteOid = f.oid;
+                        if (RctProtocol::isReadOnlyAllowedWriteOid(f.oid)) {
+                            s->write(RctProtocol::makeResponseFrame(f.oid, QByteArray(12, '\0')));
+                        }
+                    }
+                }
+            });
+        });
+
+        // Start proxy in Read-Only mode with no whitelist first
+        RctProxyServer proxy;
+        ProxyConfig cfg;
+        cfg.upstreamHost = QStringLiteral("127.0.0.1");
+        cfg.upstreamPort = mockInverter.serverPort();
+        cfg.listenAddress = QStringLiteral("127.0.0.1");
+        cfg.listenPort = 0;
+        cfg.liveCacheMs = 2000;
+        cfg.readOnly = true;
+        QVERIFY(proxy.start(cfg));
+        const quint16 proxyPort = proxy.boundPort();
+        QVERIFY(proxyPort > 0);
+
+        // Two clients request battery.soc concurrently -> coalescing/cache must keep upstreamReads == 1
+        QTcpSocket c1, c2;
+        c1.connectToHost(QHostAddress::LocalHost, proxyPort);
+        c2.connectToHost(QHostAddress::LocalHost, proxyPort);
+        QTRY_COMPARE(c1.state(), QAbstractSocket::ConnectedState);
+        QTRY_COMPARE(c2.state(), QAbstractSocket::ConnectedState);
+
+        const quint32 kSocOid = 0x959930BFu;
+        const quint32 kLoggerOid = 0x669D02FEu; // logger.minutes_eac_log_ts
+        const quint32 kConfigOid = 0xCE266F0Fu; // power_mng.soc_min
+
+        c1.write(RctProtocol::makeReadFrame(kSocOid));
+        c2.write(RctProtocol::makeReadFrame(kSocOid));
+
+        FrameParser p1, p2;
+        QVector<DecodedFrame> r1, r2;
+        QTRY_VERIFY([&] {
+            if (c1.bytesAvailable() > 0) r1.append(p1.feed(c1.readAll()));
+            if (c2.bytesAvailable() > 0) r2.append(p2.feed(c2.readAll()));
+            return !r1.isEmpty() && !r2.isEmpty();
+        }());
+        QCOMPARE(upstreamReads, 1);
+        QVERIFY(r1[0].crcOk && r1[0].oid == kSocOid);
+        QVERIFY(r2[0].crcOk && r2[0].oid == kSocOid);
+
+        // Config WRITE must be blocked when readOnly=true and IP not whitelisted
+        c1.write(RctProtocol::makeWriteFrame(kConfigOid, *RctProtocol::encodeValue(RctDataType::Float, 0.2)));
+        QTRY_COMPARE(proxy.stats().blockedWrites, static_cast<quint64>(1));
+        QCOMPARE(upstreamWrites, 0);
+
+        // logger.* WRITE query MUST pass through even in readOnly mode
+        QByteArray tsPayload = *RctProtocol::encodeValue(RctDataType::Int32, 1700000000);
+        c1.write(RctProtocol::makeWriteFrame(kLoggerOid, tsPayload));
+        QTRY_COMPARE(upstreamWrites, 1);
+        QCOMPARE(lastWriteOid, kLoggerOid);
+
+        // Whitelist 127.0.0.1 -> config WRITE passes through and invalidates cache
+        cfg.writeAllowIps = {QStringLiteral("127.0.0.1")};
+        proxy.updateConfig(cfg);
+        c1.write(RctProtocol::makeWriteFrame(kSocOid, *RctProtocol::encodeValue(RctDataType::Float, 0.8)));
+        QTRY_COMPARE(upstreamWrites, 2);
+        QCOMPARE(lastWriteOid, kSocOid);
+
+        // Reading SOC again now misses cache and hits upstream a second time
+        c1.write(RctProtocol::makeReadFrame(kSocOid));
+        QTRY_COMPARE(upstreamReads, 2);
+
+        proxy.stop();
+        QVERIFY(!proxy.isRunning());
     }
 };
 

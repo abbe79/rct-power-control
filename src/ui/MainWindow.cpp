@@ -31,6 +31,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setMinimumSize(1020, 680);
 
     m_controller = new RctController(this);
+    m_proxyServer = new RctProxyServer(this);
     m_tariffManager = new TariffManager(this);
     m_tray = new TrayNotifier(this);
     m_archive.open();
@@ -52,6 +53,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         hide();
         event->ignore();
         return;
+    }
+    if (m_proxyServer && m_proxyServer->isRunning()) {
+        m_proxyServer->stop();
     }
     QMainWindow::closeEvent(event);
 }
@@ -100,11 +104,12 @@ void MainWindow::buildMenuBar() {
     connect(aboutAct, &QAction::triggered, this, [this] {
         QMessageBox::about(
             this,
-            QStringLiteral("Über RCT Power Control v1.1.0"),
-            QStringLiteral("<b>RCT Power Control v1.1.0</b><br><br>"
+            QStringLiteral("Über RCT Power Control v1.2.0"),
+            QStringLiteral("<b>RCT Power Control v1.2.0</b><br><br>"
                            "Native C++20 / Qt6 Desktop-Anwendung für RCT Power Wechselrichter &amp; Batteriespeicher "
                            "(lokal über TCP Port 8899, ohne Cloud).<br><br>"
                            "• 895 offizielle RCT-Register &amp; 96-Zellen-Heatmap<br>"
+                           "• Eingebauter RCT-Proxy / Multiplexer (+ ARM64 MikroTik RB5009 Container)<br>"
                            "• 1-Klick-Szenarien, aWATTar/Tibber-Tarife &amp; Euro-Rechner<br>"
                            "• SQLite-Langzeitarchiv, PDF/HTML-Bericht &amp; Komplett-Snapshots<br>"
                            "• Überschuss-Relais, Zeitpläne &amp; Netzwerk-/Datenschutz-Check<br><br>"
@@ -245,6 +250,7 @@ void MainWindow::buildCentralUi() {
     addNav(QStringLiteral("network-wired"), QStringLiteral("Netz & Diagnose"));
     addNav(QStringLiteral("configure"), QStringLiteral("Einstellungen (WR)"));
     addNav(QStringLiteral("system-search"), QStringLiteral("OID-Explorer (895)"));
+    addNav(QStringLiteral("network-server"), QStringLiteral("RCT-Proxy"));
     addNav(QStringLiteral("document-revert"), QStringLiteral("Backups & Protokoll"));
 
     m_stack = new QStackedWidget(central);
@@ -256,6 +262,7 @@ void MainWindow::buildCentralUi() {
     m_gridPage = new GridInverterPage(m_stack);
     m_settingsPage = new SettingsPage(m_stack);
     m_explorerPage = new OidExplorerPage(m_stack);
+    m_proxyPage = new ProxyPage(m_stack);
     m_backupPage = new BackupLogPage(m_stack);
 
     m_stack->addWidget(m_overviewPage);
@@ -266,6 +273,7 @@ void MainWindow::buildCentralUi() {
     m_stack->addWidget(m_gridPage);
     m_stack->addWidget(m_settingsPage);
     m_stack->addWidget(m_explorerPage);
+    m_stack->addWidget(m_proxyPage);
     m_stack->addWidget(m_backupPage);
 
     auto* vline = new QFrame(central);
@@ -457,6 +465,47 @@ void MainWindow::wireSignals() {
     });
     connect(m_backupPage, &BackupLogPage::requestCaptureSnapshot, this, [this](const QString& label) {
         m_controller->requestCaptureSnapshot(SnapshotManager::curatedConfigOids(), label);
+    });
+
+    // Embedded RCT Proxy signals
+    connect(m_proxyServer, &RctProxyServer::statsUpdated, m_proxyPage, &ProxyPage::updateStats);
+    connect(m_proxyServer, &RctProxyServer::logMessage, m_backupPage, &BackupLogPage::appendLog);
+    connect(m_proxyPage, &ProxyPage::requestCopyUpstreamFromMain, this, [this] {
+        m_proxyPage->setUpstreamFields(m_hostEdit->text(), m_portSpin->value());
+    });
+    connect(m_proxyPage, &ProxyPage::requestLiveConfigUpdate, this, [this](const ProxyConfig& cfg) {
+        m_proxyServer->updateConfig(cfg);
+        saveSettings();
+    });
+    connect(m_proxyPage, &ProxyPage::requestStartProxy, this, [this](const ProxyConfig& cfg, bool routeSelf) {
+        QString err;
+        if (!m_proxyServer->start(cfg, &err)) {
+            QMessageBox::warning(this, QStringLiteral("RCT-Proxy konnte nicht gestartet werden"), err);
+            return;
+        }
+        const quint16 bp = m_proxyServer->boundPort();
+        m_proxyPage->setRunningState(true, bp);
+        saveSettings();
+        if (routeSelf) {
+            m_savedDirectHost = m_hostEdit->text().trimmed();
+            m_savedDirectPort = m_portSpin->value();
+            m_routedThroughOwnProxy = true;
+            m_hostEdit->setText(QStringLiteral("127.0.0.1"));
+            m_portSpin->setValue(bp);
+            m_controller->setTarget(QStringLiteral("127.0.0.1"), bp);
+            m_controller->requestImmediatePoll(true, true);
+        }
+    });
+    connect(m_proxyPage, &ProxyPage::requestStopProxy, this, [this] {
+        m_proxyServer->stop();
+        m_proxyPage->setRunningState(false, 0);
+        if (m_routedThroughOwnProxy) {
+            m_routedThroughOwnProxy = false;
+            m_hostEdit->setText(m_savedDirectHost);
+            m_portSpin->setValue(m_savedDirectPort);
+            m_controller->setTarget(m_savedDirectHost, m_savedDirectPort);
+            m_controller->requestImmediatePoll(true, false);
+        }
     });
 
     // System tray signals
@@ -741,6 +790,18 @@ void MainWindow::loadSettings() {
     m_alertSettings.notifyPvSurplus = cfg.value(QStringLiteral("alerts/pv_surplus"), false).toBool();
     m_alertSettings.pvSurplusThresholdW = cfg.value(QStringLiteral("alerts/pv_surplus_w"), 2500).toInt();
     m_tray->setAlertSettings(m_alertSettings);
+
+    ProxyConfig pc;
+    pc.upstreamHost = cfg.value(QStringLiteral("proxy/upstream_host"), m_hostEdit->text()).toString();
+    pc.upstreamPort = cfg.value(QStringLiteral("proxy/upstream_port"), m_portSpin->value()).toInt();
+    pc.listenAddress = cfg.value(QStringLiteral("proxy/listen_addr"), QStringLiteral("0.0.0.0")).toString();
+    pc.listenPort = cfg.value(QStringLiteral("proxy/listen_port"), 8899).toInt();
+    pc.liveCacheMs = cfg.value(QStringLiteral("proxy/live_cache_ms"), 2500).toInt();
+    pc.slowCacheMs = cfg.value(QStringLiteral("proxy/slow_cache_ms"), 30000).toInt();
+    pc.readOnly = cfg.value(QStringLiteral("proxy/read_only"), true).toBool();
+    pc.writeAllowIps = cfg.value(QStringLiteral("proxy/write_allow_ips"), QStringList{QStringLiteral("127.0.0.1")}).toStringList();
+    m_proxyPage->setProxyConfig(pc);
+    m_proxyPage->setConnectAppThroughProxy(cfg.value(QStringLiteral("proxy/route_self"), true).toBool());
 }
 
 void MainWindow::saveSettings() {
@@ -776,6 +837,17 @@ void MainWindow::saveSettings() {
     cfg.setValue(QStringLiteral("alerts/cell_spread_mv"), m_alertSettings.cellSpreadThresholdMv);
     cfg.setValue(QStringLiteral("alerts/pv_surplus"), m_alertSettings.notifyPvSurplus);
     cfg.setValue(QStringLiteral("alerts/pv_surplus_w"), m_alertSettings.pvSurplusThresholdW);
+
+    const ProxyConfig pc = m_proxyPage->proxyConfig();
+    cfg.setValue(QStringLiteral("proxy/upstream_host"), pc.upstreamHost);
+    cfg.setValue(QStringLiteral("proxy/upstream_port"), pc.upstreamPort);
+    cfg.setValue(QStringLiteral("proxy/listen_addr"), pc.listenAddress);
+    cfg.setValue(QStringLiteral("proxy/listen_port"), pc.listenPort);
+    cfg.setValue(QStringLiteral("proxy/live_cache_ms"), pc.liveCacheMs);
+    cfg.setValue(QStringLiteral("proxy/slow_cache_ms"), pc.slowCacheMs);
+    cfg.setValue(QStringLiteral("proxy/read_only"), pc.readOnly);
+    cfg.setValue(QStringLiteral("proxy/write_allow_ips"), pc.writeAllowIps);
+    cfg.setValue(QStringLiteral("proxy/route_self"), m_proxyPage->connectAppThroughProxy());
 }
 
 } // namespace rct

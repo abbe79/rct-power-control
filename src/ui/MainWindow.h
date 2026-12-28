@@ -4,6 +4,7 @@
 #include "../features/TariffManager.h"
 #include "../features/TrayNotifier.h"
 #include "../rct/RctClient.h"
+#include "../rct/RctProxyServer.h"
 #include "AdvancedPages.h"
 #include "Pages.h"
 #include <QComboBox>
@@ -43,6 +44,7 @@ private:
     void saveSettings();
 
     RctController* m_controller = nullptr;
+    RctProxyServer* m_proxyServer = nullptr;
     TariffManager* m_tariffManager = nullptr;
     TrayNotifier* m_tray = nullptr;
     LocalArchive m_archive;
@@ -50,6 +52,9 @@ private:
     AlertSettings m_alertSettings;
     bool m_archiveRecording = true;
     bool m_quitting = false;
+    bool m_routedThroughOwnProxy = false;
+    QString m_savedDirectHost;
+    int m_savedDirectPort = 8899;
     qint64 m_lastTariffAutoWriteSec = 0;
     TariffAction m_lastTariffAction = TariffAction::None;
 
@@ -67,7 +72,7 @@ private:
     QFrame* m_roleBanner = nullptr;
     QLabel* m_roleBannerLbl = nullptr;
 
-    // Navigation & Pages (9 items)
+    // Navigation & Pages (10 items)
     QListWidget* m_sidebar = nullptr;
     QStackedWidget* m_stack = nullptr;
     OverviewPage* m_overviewPage = nullptr;
@@ -78,6 +83,7 @@ private:
     GridInverterPage* m_gridPage = nullptr;
     SettingsPage* m_settingsPage = nullptr;
     OidExplorerPage* m_explorerPage = nullptr;
+    ProxyPage* m_proxyPage = nullptr;
     BackupLogPage* m_backupPage = nullptr;
 
     // Status bar

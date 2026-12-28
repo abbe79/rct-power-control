@@ -1,0 +1,19 @@
+services:
+  rct-proxy:
+    image: ghcr.io/mastertryce/rct-proxy:latest
+    container_name: rct-proxy
+    restart: unless-stopped
+    ports:
+      - "8899:8899"
+    environment:
+      # IP & Port deines RCT Power Wechselrichters
+      RCT_UPSTREAM: "192.168.178.100:8899"
+      RCT_LISTEN: "0.0.0.0:8899"
+      # Cache-TTL für schnelle Live-Werte (ms) & statische Infos/Zähler (ms)
+      RCT_CACHE_MS: "2500"
+      RCT_SLOW_CACHE_MS: "30000"
+      # Read-Only-Schutz (logger.* Zeitreihen bleiben automatisch erlaubt!)
+      RCT_READ_ONLY: "true"
+      # Optional: Welche Client-IPs schreiben dürfen (z. B. dein Linux-PC)
+      RCT_WRITE_ALLOW_IPS: "192.168.178.10"
+      RCT_STATS_SEC: "60"
