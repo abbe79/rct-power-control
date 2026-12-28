@@ -1,6 +1,6 @@
 # rct-proxy — Ultra-leichter 24/7 RCT Power Proxy (MikroTik RB5009 / ARM64 & AMD64)
 
-`rct-proxy` hält **genau eine** persistente TCP-Verbindung zu deinem RCT Power Wechselrichter und verteilt die Daten gleichzeitig an **Home Assistant**, die **Android TV App**, **RCT Power Control** (Desktop) und weitere Clients.
+`rct-proxy` hält **genau eine** persistente TCP-Verbindung zu deinem RCT Power Wechselrichter und verteilt die Daten gleichzeitig an **Home Assistant**, **RCT Power Control** (Desktop) und weitere Clients.
 
 * **Größe:** ca. **2–3 MB** (`FROM scratch`, statische Go-Binary — passt problemlos in den RB5009-Flash ohne USB-Stick!)
 * **RAM-Verbrauch:** ca. **3–5 MB** im Dauerbetrieb
