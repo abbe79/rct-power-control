@@ -129,7 +129,7 @@ jobs:
           Copy-Item "build\app\release\rct-power-control.exe" "$stage\" -Force
           Copy-Item "LICENSE" "$stage\" -Force
 
-          & "C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe" --release --compiler-runtime --no-translations "$stage\rct-power-control.exe"
+          & "C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe" --release --no-translations "$stage\rct-power-control.exe"
 
           $pluginChecks = @(
             @{ Rel = "sqldrivers\qsqlite.dll"; Src = "C:\Qt\6.8.3\msvc2022_64\plugins\sqldrivers\qsqlite.dll" },
@@ -144,6 +144,22 @@ jobs:
               New-Item -ItemType Directory -Force -Path $parent | Out-Null
               Copy-Item $pc.Src $dst -Force
               Write-Host "Copied missing plugin: $($pc.Rel)"
+            }
+          }
+
+          $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          if (-not $vsInstall) { throw "vswhere.exe could not locate Visual Studio installation" }
+          $crtDir = Get-ChildItem -Path "$vsInstall\VC\Redist\MSVC" -Directory -Recurse -Filter "Microsoft.VC14*.CRT" |
+            Where-Object { $_.FullName -match "\\x64\\" -and $_.FullName -notmatch "onecore|spectre|debug|arm64" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $crtDir) { throw "Could not locate MSVC x64 CRT redist directory under $vsInstall" }
+          Write-Host "Bundling MSVC CRT DLLs from $($crtDir.FullName)"
+          Copy-Item "$($crtDir.FullName)\*.dll" "$stage\" -Force
+          Get-ChildItem "$($crtDir.FullName)\*.dll" | ForEach-Object { Write-Host "  + $($_.Name)" }
+          foreach ($req in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            if (-not (Test-Path (Join-Path $stage $req))) {
+              throw "Missing required MSVC runtime DLL in stage: $req"
             }
           }
 
