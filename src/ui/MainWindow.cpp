@@ -128,8 +128,8 @@ void MainWindow::buildMenuBar() {
     connect(aboutAct, &QAction::triggered, this, [this] {
         QMessageBox::about(
             this,
-            QStringLiteral("Über RCT Power Control v1.2.3"),
-            QStringLiteral("<b>RCT Power Control v1.2.3</b><br><br>"
+            QStringLiteral("Über RCT Power Control v1.3.0"),
+            QStringLiteral("<b>RCT Power Control v1.3.0</b><br><br>"
                            "Native C++20 / Qt6 Desktop-Anwendung für RCT Power Wechselrichter &amp; Batteriespeicher "
                            "(lokal über TCP Port 8899, ohne Cloud).<br><br>"
                            "• 897 RCT-Register &amp; 96-Zellen-Heatmap<br>"

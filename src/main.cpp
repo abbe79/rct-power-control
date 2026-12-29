@@ -7,7 +7,7 @@
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("RCT Power Control"));
-    app.setApplicationVersion(QStringLiteral("1.2.3"));
+    app.setApplicationVersion(QStringLiteral("1.3.0"));
     app.setOrganizationName(QStringLiteral("RCTPowerDesktop"));
     app.setDesktopFileName(QStringLiteral("rct-power-control"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/rct-power-control.svg")));
