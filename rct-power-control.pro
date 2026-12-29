@@ -18,6 +18,7 @@ HEADERS += \
     src/features/HealthReportGenerator.h \
     src/features/SnapshotManager.h \
     src/features/TrayNotifier.h \
+    src/ui/PlatformUi.h \
     src/ui/ChartsAndFlow.h \
     src/ui/Pages.h \
     src/ui/AdvancedPages.h \
@@ -41,3 +42,11 @@ SOURCES += \
     src/ui/MainWindow.cpp
 
 RESOURCES += resources/resources.qrc
+
+macx {
+    # Single source of truth for the version is src/main.cpp
+    VERSION = $$system(sed -n \'s/.*setApplicationVersion.*\"\\([0-9.]*\\)\".*/\\1/p\' $$shell_quote($$PWD/src/main.cpp))
+    QMAKE_TARGET_BUNDLE_PREFIX = io.github.mastertryce
+    QMAKE_INFO_PLIST = packaging/macos/Info.plist
+    ICON = packaging/macos/rct-power-control.icns
+}

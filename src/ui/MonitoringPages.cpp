@@ -1,4 +1,5 @@
 #include "Pages.h"
+#include "PlatformUi.h"
 #include "../rct/RctRegistryData.h"
 #include "../rct/RctProtocol.h"
 
@@ -35,7 +36,7 @@ static QFrame* makeKpiCard(const QString& title, QLabel** valOut, QLabel** subOu
     QFont tf = t->font();
     tf.setPointSizeF(9.0);
     t->setFont(tf);
-    t->setEnabled(false); // muted secondary text in native KDE palette
+    setMutedLabel(t); // muted secondary text in native KDE palette
 
     auto* v = new QLabel(QStringLiteral("—"), frame);
     QFont vf = v->font();
@@ -188,10 +189,10 @@ BatteryCellsPage::BatteryCellsPage(QWidget* parent) : QWidget(parent) {
     m_socBar->setRange(0, 1000);
     m_socBar->setFormat(QStringLiteral("SOC: —"));
     m_socBar->setMinimumHeight(24);
-    auto* readCellsBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
+    auto* readCellsBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")),
                                          QStringLiteral("Live-Zellen lesen"), bmsBox);
     connect(readCellsBtn, &QPushButton::clicked, this, &BatteryCellsPage::requestReadLiveCells);
-    auto* reportBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("application-pdf")),
+    auto* reportBtn = new QPushButton(themeIcon(QStringLiteral("application-pdf")),
                                       QStringLiteral("Gesundheitsbericht (PDF/HTML)…"), bmsBox);
     connect(reportBtn, &QPushButton::clicked, this, &BatteryCellsPage::requestExportHealthReport);
     topBar->addWidget(m_socBar, 1);
@@ -235,7 +236,7 @@ BatteryCellsPage::BatteryCellsPage(QWidget* parent) : QWidget(parent) {
     connect(m_heatmapMetricCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
         m_heatmap->setMetric(static_cast<CellHeatmapWidget::Metric>(m_heatmapMetricCombo->itemData(idx).toInt()));
     });
-    m_moduleTabs->addTab(hmTab, QIcon::fromTheme(QStringLiteral("view-grid")), QStringLiteral("96-Zellen-Heatmap (Alle)"));
+    m_moduleTabs->addTab(hmTab, themeIcon(QStringLiteral("view-grid")), QStringLiteral("96-Zellen-Heatmap (Alle)"));
     root->addWidget(m_moduleTabs, 1);
 }
 
@@ -395,8 +396,8 @@ HistoryPage::HistoryPage(QWidget* parent) : QWidget(parent) {
     m_endDate->setCalendarPopup(true);
     m_endDate->setDisplayFormat(QStringLiteral("dd.MM.yyyy"));
 
-    auto* loadBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("download")), QStringLiteral("Aus Wechselrichter laden"), tsTab);
-    auto* csvBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-export")), QStringLiteral("CSV Export"), tsTab);
+    auto* loadBtn = new QPushButton(themeIcon(QStringLiteral("download")), QStringLiteral("Aus Wechselrichter laden"), tsTab);
+    auto* csvBtn = new QPushButton(themeIcon(QStringLiteral("document-export")), QStringLiteral("CSV Export"), tsTab);
     auto* jsonBtn = new QPushButton(QStringLiteral("JSON Export"), tsTab);
 
     connect(loadBtn, &QPushButton::clicked, this, [this] {
@@ -443,7 +444,7 @@ HistoryPage::HistoryPage(QWidget* parent) : QWidget(parent) {
     auto* evTab = new QWidget(tabs);
     auto* evLay = new QVBoxLayout(evTab);
     auto* evCtrl = new QHBoxLayout();
-    auto* loadEvBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
+    auto* loadEvBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")),
                                       QStringLiteral("Ereignis- & Fehlerhistorie laden"), evTab);
     m_eventStatus = new QLabel(QStringLiteral("Liest logger.error_log_time_stamp direkt aus dem Wechselrichter."), evTab);
     m_loadEventsBtn = loadEvBtn;

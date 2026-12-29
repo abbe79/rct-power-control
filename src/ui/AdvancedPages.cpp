@@ -1,4 +1,5 @@
 #include "AdvancedPages.h"
+#include "PlatformUi.h"
 #include "../features/HealthReportGenerator.h"
 
 #include <QClipboard>
@@ -44,7 +45,7 @@ EnergyMgmtPage::EnergyMgmtPage(QWidget* parent) : QWidget(parent) {
     pGrid->setSpacing(8);
 
     auto addPresetCard = [&](int col, const QString& icon, const QString& title, const QString& desc, const QString& id) {
-        auto* btn = new QPushButton(QIcon::fromTheme(icon), title, presetBox);
+        auto* btn = new QPushButton(themeIcon(icon), title, presetBox);
         btn->setMinimumHeight(38);
         btn->setToolTip(desc);
         auto* lbl = new QLabel(desc, presetBox);
@@ -114,7 +115,7 @@ EnergyMgmtPage::EnergyMgmtPage(QWidget* parent) : QWidget(parent) {
     m_tibberTokenEdit->setMaximumWidth(210);
     ctrlRow->addWidget(m_tibberTokenEdit);
 
-    auto* fetchBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("download")), QStringLiteral("Preise abrufen"), tariffBox);
+    auto* fetchBtn = new QPushButton(themeIcon(QStringLiteral("download")), QStringLiteral("Preise abrufen"), tariffBox);
     connect(fetchBtn, &QPushButton::clicked, this, [this] {
         emitConfigChanged();
         emit requestFetchPrices(tariffConfig());
@@ -439,7 +440,7 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent) {
     m_econTable->setAlternatingRowColors(true);
     econLay->addWidget(m_econTable, 1);
 
-    tabs->addTab(econTab, QIcon::fromTheme(QStringLiteral("office-chart-bar")), QStringLiteral("Euro- & Amortisations-Rechner"));
+    tabs->addTab(econTab, themeIcon(QStringLiteral("office-chart-bar")), QStringLiteral("Euro- & Amortisations-Rechner"));
 
     // --- Tab 2: Local SQLite Long-Term Archive ---
     auto* archTab = new QWidget(tabs);
@@ -464,8 +465,8 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent) {
     m_metricCombo->addItem(QStringLiteral("Max. Zell-Spread (mV)"), 2);
     aCtrl->addWidget(m_metricCombo);
 
-    auto* refreshBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Aktualisieren"), archTab);
-    auto* csvBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-export")), QStringLiteral("CSV exportieren"), archTab);
+    auto* refreshBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Aktualisieren"), archTab);
+    auto* csvBtn = new QPushButton(themeIcon(QStringLiteral("document-export")), QStringLiteral("CSV exportieren"), archTab);
     aCtrl->addStretch();
     aCtrl->addWidget(refreshBtn);
     aCtrl->addWidget(csvBtn);
@@ -493,7 +494,7 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent) {
     split->setStretchFactor(1, 2);
     archLay->addWidget(split, 1);
 
-    tabs->addTab(archTab, QIcon::fromTheme(QStringLiteral("server-database")), QStringLiteral("SQLite-Langzeitarchiv"));
+    tabs->addTab(archTab, themeIcon(QStringLiteral("server-database")), QStringLiteral("SQLite-Langzeitarchiv"));
     root->addWidget(tabs);
 
     auto onEconChanged = [this](double) {
@@ -664,7 +665,7 @@ ProxyPage::ProxyPage(QWidget* parent) : QWidget(parent) {
     m_upstreamPortSpin = new QSpinBox(cfgBox);
     m_upstreamPortSpin->setRange(1, 65535);
     m_upstreamPortSpin->setValue(8899);
-    auto* copyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Vom Hauptfenster übernehmen"), cfgBox);
+    auto* copyBtn = new QPushButton(themeIcon(QStringLiteral("edit-copy")), QStringLiteral("Vom Hauptfenster übernehmen"), cfgBox);
     connect(copyBtn, &QPushButton::clicked, this, &ProxyPage::requestCopyUpstreamFromMain);
     upRow->addWidget(m_upstreamHostEdit, 1);
     upRow->addWidget(new QLabel(QStringLiteral(":"), cfgBox));
@@ -712,7 +713,7 @@ ProxyPage::ProxyPage(QWidget* parent) : QWidget(parent) {
     cfgLay->addLayout(form);
 
     auto* actRow = new QHBoxLayout();
-    m_toggleBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("network-server")), QStringLiteral("Proxy starten"), cfgBox);
+    m_toggleBtn = new QPushButton(themeIcon(QStringLiteral("network-server")), QStringLiteral("Proxy starten"), cfgBox);
     m_toggleBtn->setMinimumHeight(34);
     m_routeSelfCheck = new QCheckBox(QStringLiteral("Diese Desktop-App automatisch über den lokalen Proxy (127.0.0.1) verbinden"), cfgBox);
     m_routeSelfCheck->setChecked(true);
@@ -730,7 +731,7 @@ ProxyPage::ProxyPage(QWidget* parent) : QWidget(parent) {
     epFont.setStyleHint(QFont::Monospace);
     epFont.setBold(true);
     m_localEndpointLbl->setFont(epFont);
-    auto* copyEpBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Kopieren"), cfgBox);
+    auto* copyEpBtn = new QPushButton(themeIcon(QStringLiteral("edit-copy")), QStringLiteral("Kopieren"), cfgBox);
     connect(copyEpBtn, &QPushButton::clicked, this, [this] {
         if (!m_primaryEndpoint.isEmpty()) {
             QGuiApplication::clipboard()->setText(m_primaryEndpoint);
@@ -894,11 +895,11 @@ void ProxyPage::setRunningState(bool running, quint16 boundPort) {
 
     if (running) {
         m_toggleBtn->setText(QStringLiteral("Proxy stoppen"));
-        m_toggleBtn->setIcon(QIcon::fromTheme(QStringLiteral("media-playback-stop")));
+        m_toggleBtn->setIcon(themeIcon(QStringLiteral("media-playback-stop")));
         m_stateVal->setText(QStringLiteral("Aktiv (:%1)").arg(boundPort));
     } else {
         m_toggleBtn->setText(QStringLiteral("Proxy starten"));
-        m_toggleBtn->setIcon(QIcon::fromTheme(QStringLiteral("network-server")));
+        m_toggleBtn->setIcon(themeIcon(QStringLiteral("network-server")));
         m_stateVal->setText(QStringLiteral("Gestoppt"));
         m_upstreamVal->setText(QStringLiteral("—"));
         m_clientsVal->setText(QStringLiteral("0"));

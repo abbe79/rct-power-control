@@ -1,4 +1,5 @@
 #include "TrayNotifier.h"
+#include "../ui/PlatformUi.h"
 
 #include <QColor>
 #include <QDateTime>
@@ -22,16 +23,16 @@ TrayNotifier::TrayNotifier(QObject* parent) : QObject(parent) {
     m_statusAction->setEnabled(false);
     m_menu->addSeparator();
 
-    auto* showAct = m_menu->addAction(QIcon::fromTheme(QStringLiteral("window-restore")),
+    auto* showAct = m_menu->addAction(themeIcon(QStringLiteral("window-restore")),
                                       QStringLiteral("Fenster anzeigen / verstecken"));
     connect(showAct, &QAction::triggered, this, &TrayNotifier::toggleWindowRequested);
 
-    m_pauseAction = m_menu->addAction(QIcon::fromTheme(QStringLiteral("media-playback-pause")),
+    m_pauseAction = m_menu->addAction(themeIcon(QStringLiteral("media-playback-pause")),
                                       QStringLiteral("Polling pausieren"));
     m_pauseAction->setCheckable(true);
     connect(m_pauseAction, &QAction::toggled, this, &TrayNotifier::pausePollingToggled);
 
-    auto* presetMenu = m_menu->addMenu(QIcon::fromTheme(QStringLiteral("battery")),
+    auto* presetMenu = m_menu->addMenu(themeIcon(QStringLiteral("battery")),
                                        QStringLiteral("Szenario wechseln"));
     auto addPreset = [&](const QString& label, const QString& id) {
         auto* act = presetMenu->addAction(label);
@@ -43,16 +44,20 @@ TrayNotifier::TrayNotifier(QObject* parent) : QObject(parent) {
     addPreset(QStringLiteral("Notstrom-Reserve (SOC min 80 %)"), QStringLiteral("backup_80"));
 
     m_menu->addSeparator();
-    auto* quitAct = m_menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")),
+    auto* quitAct = m_menu->addAction(themeIcon(QStringLiteral("application-exit")),
                                       QStringLiteral("Beenden"));
     connect(quitAct, &QAction::triggered, this, &TrayNotifier::quitRequested);
 
     m_tray->setContextMenu(m_menu);
+#ifndef Q_OS_MACOS
+    // On macOS a click opens the context menu and emits activated() as well,
+    // so toggling here would hide the window every time the menu is opened.
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
             emit toggleWindowRequested();
         }
     });
+#endif
     m_tray->show();
 }
 
