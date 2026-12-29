@@ -458,6 +458,10 @@ QVector<EventLogEntry> RctProtocol::decodeEventTable(const QByteArray& payload) 
     return entries;
 }
 
+bool RctProtocol::isIslandOperation(int islandFlag) {
+    return (islandFlag & 1) != 0;
+}
+
 QString RctProtocol::inverterStateLabel(int code) {
     switch (code) {
     case 0:

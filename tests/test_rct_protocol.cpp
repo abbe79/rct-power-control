@@ -114,6 +114,13 @@ private slots:
         QCOMPARE(faults[1].bit, 100);
     }
 
+    void testIslandFlag() {
+        QVERIFY(!RctProtocol::isIslandOperation(0));
+        QVERIFY(!RctProtocol::isIslandOperation(2)); // seen while connected to the grid
+        QVERIFY(RctProtocol::isIslandOperation(1));
+        QVERIFY(RctProtocol::isIslandOperation(3));
+    }
+
     void testAwattarAndTibberParsingAndAutomation() {
         const qint64 nowSec = 1766754000LL;
         const QByteArray awattarJson = QStringLiteral(

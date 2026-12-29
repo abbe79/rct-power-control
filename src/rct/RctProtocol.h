@@ -80,6 +80,7 @@ public:
     static QVector<EventLogEntry> decodeEventTable(const QByteArray& payload);
 
     // Human-readable helpers
+    static bool isIslandOperation(int islandFlag); // prim_sm.island_flag
     static QString inverterStateLabel(int code);
     static QString batteryStatusLabel(int bitfield);
     static QString socStrategyLabel(int code);

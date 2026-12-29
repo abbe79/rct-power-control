@@ -706,7 +706,7 @@ void MainWindow::openAlertSettingsDialog() {
     socBadge->setChecked(m_alertSettings.showSocBadge);
     auto* nFaults = new QCheckBox(QStringLiteral("Bei neuem Fehler-Bit (fault[0..3]) benachrichtigen"), &dlg);
     nFaults->setChecked(m_alertSettings.notifyFaults);
-    auto* nGrid = new QCheckBox(QStringLiteral("Bei Netzausfall / Inselbetrieb (is_grid) benachrichtigen"), &dlg);
+    auto* nGrid = new QCheckBox(QStringLiteral("Bei Netzausfall / Inselbetrieb (island_flag) benachrichtigen"), &dlg);
     nGrid->setChecked(m_alertSettings.notifyGridLoss);
     auto* nDerate = new QCheckBox(QStringLiteral("Bei Derating-Temperatur benachrichtigen"), &dlg);
     nDerate->setChecked(m_alertSettings.notifyDerating);
