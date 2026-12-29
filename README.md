@@ -147,6 +147,11 @@ makepkg -si
 ./uninstall.sh
 ```
 
+### Windows (Portable ZIP)
+1. `RCT-Power-Control-win64-portable.zip` von den [Releases](https://github.com/mastertryce/rct-power-control/releases/latest) herunterladen und entpacken.
+2. `rct-power-control.exe` starten (kein Installer nötig — alle Qt6-DLLs, SQLite, SVG und TLS/Schannel sind enthalten).
+3. Beim ersten Start ggf. die SmartScreen-Hinweisbox (*Weitere Informationen → Trotzdem ausführen*) bestätigen und in der Windows-Firewall den Zugriff im privaten LAN erlauben.
+
 ### macOS (aus den Quellen, experimentell)
 ```bash
 brew install qtbase qtsvg
@@ -171,4 +176,4 @@ Oder Offline-Tarball `rct-proxy-arm64.tar` aus den Releases laden — vollständ
 
 ## Lizenz
 
-GNU General Public License v3.0 ([GPL-3.0-or-later](LICENSE)) — OID-Protokolldefinitionen basierend auf [python-rctclient](https://github.com/svalouch/python-rctclient).
+GNU General Public License v3.0 ([GPL-3.0-or-later](LICENSE)) — OID-Protokolldefinitionen basierend auf [python-rctclient](https://github.com/svalouch/python-rctclient). Eingebettete Windows-Fallback-Icons basieren auf den KDE Breeze Icons (LGPL-3.0-or-later).

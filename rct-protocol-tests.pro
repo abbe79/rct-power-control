@@ -25,3 +25,10 @@ SOURCES += \
     src/features/HealthReportGenerator.cpp \
     src/features/SnapshotManager.cpp \
     tests/test_rct_protocol.cpp
+
+win32 {
+    DEFINES += NOMINMAX
+    win32-msvc* {
+        QMAKE_CXXFLAGS += /utf-8
+    }
+}

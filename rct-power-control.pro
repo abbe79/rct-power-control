@@ -50,3 +50,14 @@ macx {
     QMAKE_INFO_PLIST = packaging/macos/Info.plist
     ICON = packaging/macos/rct-power-control.icns
 }
+
+win32 {
+    DEFINES += NOMINMAX
+    RC_ICONS = packaging/windows/rct-power-control.ico
+    QMAKE_TARGET_PRODUCT = "RCT Power Control"
+    QMAKE_TARGET_DESCRIPTION = "Native Qt6 desktop application for RCT Power PV inverters"
+    QMAKE_TARGET_COPYRIGHT = "GPL-3.0-or-later"
+    win32-msvc* {
+        QMAKE_CXXFLAGS += /utf-8
+    }
+}

@@ -6,17 +6,27 @@
 
 #ifdef Q_OS_MACOS
 #include <QHash>
+#elif defined(Q_OS_WIN)
+#include <QFile>
+#include <QGuiApplication>
+#include <QHash>
+#include <QPainter>
+#include <QPalette>
+#include <QPixmap>
+#include <QSvgRenderer>
 #endif
 
 namespace rct {
 
 /**
- * QIcon::fromTheme() with a macOS fallback.
+ * QIcon::fromTheme() with platform fallbacks.
  *
- * Qt (6.7+) maps the common freedesktop icon names to SF Symbols on macOS, but
- * not the KDE-specific ones used here. Those would yield an empty icon, so they
- * are translated to an SF Symbol name, which Qt also accepts.
- * On all other platforms this is plain QIcon::fromTheme().
+ * - macOS: Qt (6.7+) maps common freedesktop names to SF Symbols, so KDE-specific
+ *   names are translated to matching SF Symbol names.
+ * - Windows: No freedesktop icon theme exists, so bundled KDE Breeze SVG fallbacks
+ *   (LGPL-3.0-or-later) are rendered from :/icons/ui/ and tinted to match the
+ *   active Light/Dark palette.
+ * - Linux / other: plain QIcon::fromTheme().
  */
 inline QIcon themeIcon(const QString& name) {
 #ifdef Q_OS_MACOS
@@ -46,6 +56,44 @@ inline QIcon themeIcon(const QString& name) {
         {QStringLiteral("window-restore"), QStringLiteral("macwindow")},
     };
     return QIcon::fromTheme(sfSymbols.value(name, name));
+#elif defined(Q_OS_WIN)
+    const QString path = QStringLiteral(":/icons/ui/%1.svg").arg(name);
+    if (!QFile::exists(path)) {
+        return QIcon::fromTheme(name);
+    }
+    const QString fg = QGuiApplication::instance()
+        ? QGuiApplication::palette().color(QPalette::WindowText).name()
+        : QStringLiteral("#232629");
+    const QString key = name + QLatin1Char('|') + fg;
+    static QHash<QString, QIcon> cache;
+    if (cache.contains(key)) {
+        return cache.value(key);
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return QIcon(path);
+    }
+    QByteArray svg = f.readAll();
+    if (QGuiApplication::instance()) {
+        svg.replace("#232629", fg.toLatin1());
+        svg.replace("#eff0f1", fg.toLatin1());
+    }
+    QSvgRenderer renderer(svg);
+    if (!renderer.isValid()) {
+        return QIcon(path);
+    }
+    renderer.setAspectRatioMode(Qt::KeepAspectRatio);
+    QIcon icon;
+    for (int sz : {16, 24, 32, 48}) {
+        QPixmap pm(sz, sz);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&p, QRectF(0, 0, sz, sz));
+        icon.addPixmap(pm);
+    }
+    cache.insert(key, icon);
+    return icon;
 #else
     return QIcon::fromTheme(name);
 #endif

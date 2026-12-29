@@ -1,4 +1,4 @@
-name: Build & Release AppImage
+name: Build & Release (Linux AppImage & Windows Portable)
 
 on:
   push:
@@ -77,4 +77,107 @@ jobs:
             gh release upload "${GITHUB_REF_NAME}" dist/RCT-Power-Control-x86_64.AppImage --clobber
           else
             gh release create "${GITHUB_REF_NAME}" dist/RCT-Power-Control-x86_64.AppImage --generate-notes
+          fi
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Qt 6.8.3 (MSVC 2022) and jom
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip aqtinstall
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O C:\Qt
+          python -m aqt install-tool windows desktop tools_jom -O C:\Qt
+          if (-not (Test-Path "C:\Qt\6.8.3\msvc2022_64\include\QtSvg")) {
+            Write-Host "QtSvg not included by default; installing qtsvg module..."
+            python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtsvg -O C:\Qt
+          }
+          $jom = Get-ChildItem -Path C:\Qt -Filter jom.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($jom) {
+            Write-Host "Found jom at $($jom.FullName)"
+            "JOM_DIR=$($jom.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          Test-Path "C:\Qt\6.8.3\msvc2022_64\bin\qmake.exe" | Write-Host
+          Test-Path "C:\Qt\6.8.3\msvc2022_64\include\QtSvg" | Write-Host
+
+      - name: Run protocol unit tests (MSVC)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSINSTALL=%%i"
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat"
+          set "PATH=C:\Qt\6.8.3\msvc2022_64\bin;%JOM_DIR%;%PATH%"
+          mkdir build\tests
+          cd build\tests
+          qmake ..\..\rct-protocol-tests.pro "CONFIG+=release"
+          if exist "%JOM_DIR%\jom.exe" (
+            jom -j%NUMBER_OF_PROCESSORS%
+          ) else (
+            nmake
+          )
+          release\rct-protocol-tests.exe
+
+      - name: Build native Qt6 app (MSVC)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSINSTALL=%%i"
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat"
+          set "PATH=C:\Qt\6.8.3\msvc2022_64\bin;%JOM_DIR%;%PATH%"
+          mkdir build\app
+          cd build\app
+          qmake ..\..\rct-power-control.pro "CONFIG+=release"
+          if exist "%JOM_DIR%\jom.exe" (
+            jom -j%NUMBER_OF_PROCESSORS%
+          ) else (
+            nmake
+          )
+
+      - name: Package portable Windows ZIP (windeployqt)
+        shell: pwsh
+        run: |
+          $stage = "dist\RCT-Power-Control-win64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build\app\release\rct-power-control.exe" "$stage\" -Force
+          Copy-Item "LICENSE" "$stage\" -Force
+
+          & "C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe" --release --compiler-runtime --no-translations "$stage\rct-power-control.exe"
+
+          $pluginChecks = @(
+            @{ Rel = "sqldrivers\qsqlite.dll"; Src = "C:\Qt\6.8.3\msvc2022_64\plugins\sqldrivers\qsqlite.dll" },
+            @{ Rel = "imageformats\qsvg.dll"; Src = "C:\Qt\6.8.3\msvc2022_64\plugins\imageformats\qsvg.dll" },
+            @{ Rel = "iconengines\qsvgicon.dll"; Src = "C:\Qt\6.8.3\msvc2022_64\plugins\iconengines\qsvgicon.dll" },
+            @{ Rel = "tls\qschannelbackend.dll"; Src = "C:\Qt\6.8.3\msvc2022_64\plugins\tls\qschannelbackend.dll" }
+          )
+          foreach ($pc in $pluginChecks) {
+            $dst = Join-Path $stage $pc.Rel
+            if (-not (Test-Path $dst) -and (Test-Path $pc.Src)) {
+              $parent = Split-Path $dst -Parent
+              New-Item -ItemType Directory -Force -Path $parent | Out-Null
+              Copy-Item $pc.Src $dst -Force
+              Write-Host "Copied missing plugin: $($pc.Rel)"
+            }
+          }
+
+          $zip = "dist\RCT-Power-Control-win64-portable.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Format-List Name, Length
+
+      - name: Upload Windows portable ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: RCT-Power-Control-win64-portable.zip
+          path: dist/RCT-Power-Control-win64-portable.zip
+
+      - name: Attach Windows ZIP to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/RCT-Power-Control-win64-portable.zip --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/RCT-Power-Control-win64-portable.zip --generate-notes
           fi
