@@ -425,12 +425,24 @@ func (p *Proxy) upstreamLoop(ctx context.Context) {
 		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		if _, err := conn.Write(req.wireFrame); err != nil {
 			closeConn()
-			if !req.isWrite {
-				failWaiters(req.oid)
-			} else if req.replyCh != nil {
-				close(req.replyCh)
+			// Retry once immediately on a fresh TCP connection (handles stale keep-alive sockets).
+			retryOk := false
+			if connect() {
+				_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if _, err2 := conn.Write(req.wireFrame); err2 == nil {
+					retryOk = true
+				} else {
+					closeConn()
+				}
 			}
-			continue
+			if !retryOk {
+				if !req.isWrite {
+					failWaiters(req.oid)
+				} else if req.replyCh != nil {
+					close(req.replyCh)
+				}
+				continue
+			}
 		}
 
 		if !req.expectsResponse {

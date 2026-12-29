@@ -118,6 +118,77 @@ private slots:
         QCOMPARE(faults[1].bit, 100);
     }
 
+    void testScheduleBinaryCodec() {
+        // Real hardware-verified 24-byte vectors (Little-Endian)
+        const QByteArray chargeAll = QByteArray::fromHex("f11f0000ddc2000000004842000000000000000000000000");
+        ScheduleSlot s0 = RctProtocol::decodeScheduleSlot(0, chargeAll);
+        QVERIFY(s0.valid);
+        QVERIFY(s0.enabled);
+        QCOMPARE(s0.mode, ScheduleMode::Charge);
+        QVERIFY(s0.useWeekdays);
+        QCOMPARE(s0.weekdayMask, quint8(0x7F));
+        QCOMPARE(s0.timeOfDaySec, 49885u);
+        QVERIFY(qAbs(s0.paramValue - 50.0f) < 0.01f);
+        QCOMPARE(RctProtocol::encodeScheduleSlot(s0), chargeAll);
+        QVERIFY(RctProtocol::formatScheduleSlot(s0).contains(QStringLiteral("13:51")));
+        QVERIFY(RctProtocol::formatScheduleSlot(s0).contains(QStringLiteral("Laden (50 W)")));
+        QVERIFY(RctProtocol::formatScheduleSlot(s0).contains(QStringLiteral("Mo–So")));
+
+        const QByteArray dischargeAll = QByteArray::fromHex("f31f0000de8a000000004842000000000000000000000000");
+        ScheduleSlot s1 = RctProtocol::decodeScheduleSlot(1, dischargeAll);
+        QVERIFY(s1.valid);
+        QVERIFY(s1.enabled);
+        QCOMPARE(s1.mode, ScheduleMode::Discharge);
+        QCOMPARE(s1.timeOfDaySec, 35550u);
+        QCOMPARE(RctProtocol::encodeScheduleSlot(s1), dischargeAll);
+
+        const QByteArray socTargetMoDi = QByteArray::fromHex("7510000000000000cdcc4c3f000000000000000000000000");
+        ScheduleSlot s2 = RctProtocol::decodeScheduleSlot(0, socTargetMoDi);
+        QVERIFY(s2.valid);
+        QVERIFY(s2.enabled);
+        QCOMPARE(s2.mode, ScheduleMode::SocTarget);
+        QCOMPARE(s2.weekdayMask, quint8(0x03)); // Mo + Di
+        QVERIFY(qAbs(s2.paramValue - 0.8f) < 0.001f);
+        QCOMPARE(RctProtocol::encodeScheduleSlot(s2), socTargetMoDi);
+        QVERIFY(RctProtocol::formatScheduleSlot(s2).contains(QStringLiteral("SOC Ziel (80 %)")));
+        QVERIFY(RctProtocol::formatScheduleSlot(s2).contains(QStringLiteral("Mo, Di")));
+
+        const QByteArray internMoDi = QByteArray::fromHex("771000000000000000000000000000000000000000000000");
+        ScheduleSlot s3 = RctProtocol::decodeScheduleSlot(0, internMoDi);
+        QVERIFY(s3.valid);
+        QVERIFY(s3.enabled);
+        QCOMPARE(s3.mode, ScheduleMode::Internal);
+        QCOMPARE(s3.weekdayMask, quint8(0x03));
+        QCOMPARE(RctProtocol::encodeScheduleSlot(s3), internMoDi);
+
+        // Deleted/invalid slot (bit 12 = 0) encodes to 24 zero bytes
+        const QByteArray deletedSlot = QByteArray::fromHex("f10f0000de8a000000004842000000000000000000000000");
+        ScheduleSlot s4 = RctProtocol::decodeScheduleSlot(1, deletedSlot);
+        QVERIFY(!s4.valid);
+        QCOMPARE(RctProtocol::encodeScheduleSlot(s4), QByteArray(24, '\0'));
+
+        const QByteArray emptySlot(24, '\0');
+        QVERIFY(!RctProtocol::decodeScheduleSlot(2, emptySlot).valid);
+        QCOMPARE(RctProtocol::formatScheduleSlot(RctProtocol::decodeScheduleSlot(2, emptySlot)),
+                 QStringLiteral("Leer / Gelöscht"));
+
+        // encodeValue passes raw QByteArray and "hex:..." through untouched
+        auto encRaw = RctProtocol::encodeValue(RctDataType::String, QVariant(chargeAll));
+        QVERIFY(encRaw.has_value());
+        QCOMPARE(*encRaw, chargeAll);
+
+        auto encHex = RctProtocol::encodeValue(RctDataType::String, QStringLiteral("hex:") + QString::fromLatin1(socTargetMoDi.toHex()));
+        QVERIFY(encHex.has_value());
+        QCOMPARE(*encHex, socTargetMoDi);
+
+        // OID helpers
+        QVERIFY(RctProtocol::isScheduleOid(0x011F41DBu));
+        QCOMPARE(RctProtocol::scheduleSlotIndex(0x011F41DBu), 0);
+        QCOMPARE(RctProtocol::scheduleSlotIndex(0xE24B00BDu), 1);
+        QCOMPARE(RctProtocol::scheduleOidForSlot(9), 0x7AF0AD03u);
+        QVERIFY(!RctProtocol::isScheduleOid(0xF168B748u));
+    }
+
     void testIslandFlag() {
         QVERIFY(!RctProtocol::isIslandOperation(0));
         QVERIFY(!RctProtocol::isIslandOperation(2)); // seen while connected to the grid

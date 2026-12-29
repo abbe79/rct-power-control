@@ -1,4 +1,5 @@
 #include "ChartsAndFlow.h"
+#include "../rct/RctProtocol.h"
 
 #include <QDateTime>
 #include <QMouseEvent>
@@ -914,6 +915,334 @@ void PriceBarChart::paintEvent(QPaintEvent*) {
                QDateTime::fromSecsSinceEpoch(m_slots.first().startEpochSec).toString(QStringLiteral("dd.MM. HH:mm")));
     p.drawText(QRectF(plot.right() - 140, plot.bottom() + 6, 140, 16), Qt::AlignRight,
                QDateTime::fromSecsSinceEpoch(m_slots.last().endEpochSec).toString(QStringLiteral("dd.MM. HH:mm")));
+}
+
+// ============================================================================
+// ScheduleTimelineWidget (7 days x 24h interactive timeline)
+// ============================================================================
+
+namespace {
+QColor scheduleModeColor(ScheduleMode mode) {
+    switch (mode) {
+    case ScheduleMode::Charge:    return QColor(16, 185, 129);  // Emerald
+    case ScheduleMode::Discharge: return QColor(245, 158, 11);  // Amber
+    case ScheduleMode::SocTarget: return QColor(61, 174, 233);  // Breeze Blue
+    case ScheduleMode::Internal:  return QColor(139, 92, 246);  // Violet
+    }
+    return QColor(120, 130, 140);
+}
+
+bool slotActiveOnDay(const ScheduleSlot& s, int dayIdx) {
+    if (!s.useWeekdays) return true;
+    return (s.weekdayMask & (1u << dayIdx)) != 0;
+}
+} // namespace
+
+ScheduleTimelineWidget::ScheduleTimelineWidget(QWidget* parent) : QWidget(parent) {
+    setMinimumSize(560, 210);
+    setMouseTracking(true);
+}
+
+void ScheduleTimelineWidget::setSlots(const QVector<ScheduleSlot>& slotsList) {
+    m_slots = slotsList;
+    update();
+}
+
+void ScheduleTimelineWidget::setSelectedSlot(int slotIndex) {
+    if (m_selectedSlot != slotIndex) {
+        m_selectedSlot = slotIndex;
+        update();
+    }
+}
+
+QRectF ScheduleTimelineWidget::plotRect() const {
+    return QRectF(36.0, 24.0, qMax(100.0, width() - 50.0), qMax(100.0, height() - 34.0));
+}
+
+quint32 ScheduleTimelineWidget::secFromX(qreal x, bool fineSnap) const {
+    const QRectF pr = plotRect();
+    const qreal ratio = qBound(0.0, (x - pr.left()) / pr.width(), 0.9999);
+    const quint32 rawSec = static_cast<quint32>(std::round(ratio * 86400.0));
+    const quint32 step = fineSnap ? 60u : 300u; // 1 min with Shift, 5 min default
+    const quint32 snapped = ((rawSec + step / 2u) / step) * step;
+    return qMin<quint32>(snapped, 86399u);
+}
+
+void ScheduleTimelineWidget::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const QPalette pal = palette();
+    const QColor bg = pal.color(QPalette::Base);
+    const QColor borderCol = pal.color(QPalette::Mid);
+    const QColor textCol = pal.color(QPalette::WindowText);
+    const QColor mutedCol = pal.color(QPalette::PlaceholderText).isValid()
+        ? pal.color(QPalette::PlaceholderText)
+        : borderCol;
+
+    p.setPen(borderCol);
+    p.setBrush(bg);
+    p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 6, 6);
+
+    const QRectF pr = plotRect();
+    const qreal rowH = pr.height() / 7.0;
+
+    // Alternating day rows
+    QColor altRow = pal.color(QPalette::AlternateBase);
+    altRow.setAlpha(110);
+    for (int d = 0; d < 7; ++d) {
+        if ((d & 1) == 1) {
+            p.fillRect(QRectF(pr.left(), pr.top() + d * rowH, pr.width(), rowH), altRow);
+        }
+    }
+
+    // Hour gridlines & labels
+    QFont hf = font();
+    hf.setPointSizeF(8.0);
+    p.setFont(hf);
+    QColor gridCol = borderCol;
+    gridCol.setAlpha(75);
+    for (int h = 0; h <= 24; h += 3) {
+        const qreal x = pr.left() + (h / 24.0) * pr.width();
+        p.setPen(QPen(gridCol, 1.0, (h == 0 || h == 24) ? Qt::SolidLine : Qt::DashLine));
+        p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()));
+        p.setPen(mutedCol);
+        const QString lbl = QStringLiteral("%1:00").arg(h, 2, 10, QLatin1Char('0'));
+        const qreal lw = 38.0;
+        const qreal lx = qBound(pr.left() - 8.0, x - lw * 0.5, width() - lw - 2.0);
+        p.drawText(QRectF(lx, 4.0, lw, 16.0), Qt::AlignCenter, lbl);
+    }
+
+    // Day labels
+    static const char* kDays[7] = {"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+    const int todayIdx = QDate::currentDate().dayOfWeek() - 1; // 0=Mo .. 6=So
+    for (int d = 0; d < 7; ++d) {
+        const qreal y = pr.top() + d * rowH;
+        QColor rowSep = borderCol;
+        rowSep.setAlpha(45);
+        p.setPen(rowSep);
+        p.drawLine(QPointF(pr.left(), y), QPointF(pr.right(), y));
+        QFont df = hf;
+        df.setBold(d == todayIdx);
+        p.setFont(df);
+        p.setPen(d == todayIdx ? pal.color(QPalette::Highlight) : textCol);
+        p.drawText(QRectF(4.0, y, 28.0, rowH), Qt::AlignRight | Qt::AlignVCenter, QLatin1String(kDays[d]));
+    }
+    p.setPen(borderCol);
+    p.drawRect(pr);
+
+    // Collect day trigger events for enabled slots so spans wrap cleanly from day to day
+    struct DayEvt {
+        int slotIdx;
+        quint32 sec;
+        ScheduleMode mode;
+    };
+    QVector<QVector<DayEvt>> dayEvents(7);
+    for (int i = 0; i < m_slots.size(); ++i) {
+        const auto& s = m_slots[i];
+        if (!s.valid || !s.enabled) continue;
+        for (int d = 0; d < 7; ++d) {
+            if (slotActiveOnDay(s, d)) {
+                dayEvents[d].append({i, s.timeOfDaySec % 86400u, s.mode});
+            }
+        }
+    }
+    for (int d = 0; d < 7; ++d) {
+        std::sort(dayEvents[d].begin(), dayEvents[d].end(), [](const DayEvt& a, const DayEvt& b) {
+            if (a.sec != b.sec) return a.sec < b.sec;
+            return a.slotIdx < b.slotIdx;
+        });
+    }
+
+    // Track carry-over state from the preceding day's last event (up to 7 days back)
+    auto carryOverForDay = [&](int day) -> std::optional<DayEvt> {
+        for (int back = 1; back <= 7; ++back) {
+            const int prev = (day - back + 7) % 7;
+            if (!dayEvents[prev].isEmpty()) {
+                return dayEvents[prev].last();
+            }
+        }
+        return std::nullopt;
+    };
+
+    m_spans.clear();
+    m_markers.clear();
+
+    // Draw spans
+    for (int d = 0; d < 7; ++d) {
+        const qreal yTop = pr.top() + d * rowH + 4.0;
+        const qreal spanH = qMax(8.0, rowH - 8.0);
+        auto drawSpan = [&](int slotIdx, quint32 startSec, quint32 endSec, ScheduleMode mode) {
+            if (endSec <= startSec) return;
+            const qreal x1 = pr.left() + (startSec / 86400.0) * pr.width();
+            const qreal x2 = pr.left() + (endSec / 86400.0) * pr.width();
+            const QRectF r(x1, yTop, qMax(2.0, x2 - x1), spanH);
+            QColor col = scheduleModeColor(mode);
+            const bool sel = (slotIdx == m_selectedSlot);
+            const bool hov = (slotIdx == m_hoverSlot);
+            col.setAlpha(sel ? 165 : (hov ? 140 : 105));
+            p.setPen(Qt::NoPen);
+            p.setBrush(col);
+            p.drawRoundedRect(r, 3.0, 3.0);
+            m_spans.append({slotIdx, d, r});
+        };
+
+        const auto& evs = dayEvents[d];
+        if (evs.isEmpty()) {
+            if (auto carry = carryOverForDay(d)) {
+                drawSpan(carry->slotIdx, 0, 86400u, carry->mode);
+            }
+        } else {
+            if (evs.first().sec > 0) {
+                if (auto carry = carryOverForDay(d)) {
+                    drawSpan(carry->slotIdx, 0, evs.first().sec, carry->mode);
+                }
+            }
+            for (int k = 0; k < evs.size(); ++k) {
+                const quint32 endSec = (k + 1 < evs.size()) ? evs[k + 1].sec : 86400u;
+                drawSpan(evs[k].slotIdx, evs[k].sec, endSec, evs[k].mode);
+            }
+        }
+    }
+
+    // Current time marker
+    const QTime nowT = QTime::currentTime();
+    const quint32 nowSec = static_cast<quint32>(nowT.hour() * 3600 + nowT.minute() * 60 + nowT.second());
+    const qreal nowX = pr.left() + (nowSec / 86400.0) * pr.width();
+    QColor nowCol(239, 68, 68, 190);
+    p.setPen(QPen(nowCol, 1.5, Qt::SolidLine));
+    p.drawLine(QPointF(nowX, pr.top()), QPointF(nowX, pr.bottom()));
+
+    // Draw trigger start markers on top (handles for dragging)
+    for (int i = 0; i < m_slots.size(); ++i) {
+        const auto& s = m_slots[i];
+        if (!s.valid) continue;
+        const qreal cx = pr.left() + ((s.timeOfDaySec % 86400u) / 86400.0) * pr.width();
+        const QColor baseCol = scheduleModeColor(s.mode);
+        const bool sel = (i == m_selectedSlot);
+        const bool hov = (i == m_hoverSlot);
+        const qreal pillW = sel ? 10.0 : 8.0;
+        for (int d = 0; d < 7; ++d) {
+            if (!slotActiveOnDay(s, d)) continue;
+            const qreal yTop = pr.top() + d * rowH + 2.0;
+            const qreal h = qMax(12.0, rowH - 4.0);
+            const QRectF mr(cx - pillW * 0.5, yTop, pillW, h);
+            if (s.enabled) {
+                p.setBrush(baseCol);
+                p.setPen(QPen(sel ? textCol : bg, sel ? 2.0 : 1.0));
+            } else {
+                QColor dim = baseCol;
+                dim.setAlpha(90);
+                p.setBrush(dim);
+                p.setPen(QPen(sel ? textCol : mutedCol, sel ? 1.6 : 1.0, Qt::DashLine));
+            }
+            p.drawRoundedRect(mr, 3.0, 3.0);
+            if (hov && !sel) {
+                p.setPen(QPen(textCol, 1.0));
+                p.setBrush(Qt::NoBrush);
+                p.drawRoundedRect(mr.adjusted(-1, -1, 1, 1), 3.5, 3.5);
+            }
+            m_markers.append({i, d, mr.adjusted(-3.0, 0.0, 3.0, 0.0)});
+        }
+    }
+}
+
+void ScheduleTimelineWidget::mousePressEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    const QPointF pos = event->position();
+    // Prefer hitting the selected slot's marker first, then any marker, then spans
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = m_markers.size() - 1; i >= 0; --i) {
+            const auto& m = m_markers[i];
+            if (pass == 0 && m.slotIdx != m_selectedSlot) continue;
+            if (m.rect.contains(pos)) {
+                m_selectedSlot = m.slotIdx;
+                m_dragSlot = m.slotIdx;
+                setCursor(Qt::SizeHorCursor);
+                emit slotSelected(m.slotIdx);
+                update();
+                return;
+            }
+        }
+    }
+    for (int i = m_spans.size() - 1; i >= 0; --i) {
+        if (m_spans[i].rect.contains(pos)) {
+            m_selectedSlot = m_spans[i].slotIdx;
+            emit slotSelected(m_spans[i].slotIdx);
+            update();
+            return;
+        }
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void ScheduleTimelineWidget::mouseMoveEvent(QMouseEvent* event) {
+    const QPointF pos = event->position();
+    if (m_dragSlot >= 0) {
+        const bool fine = (event->modifiers() & Qt::ShiftModifier) != 0;
+        const quint32 newSec = secFromX(pos.x(), fine);
+        emit slotTimeDragged(m_dragSlot, newSec);
+        if (m_dragSlot < m_slots.size()) {
+            const auto& s = m_slots[m_dragSlot];
+            QToolTip::showText(event->globalPosition().toPoint(),
+                               QStringLiteral("Slot #%1: %2").arg(m_dragSlot).arg(RctProtocol::formatScheduleSlot(s)),
+                               this);
+        }
+        return;
+    }
+
+    int hit = -1;
+    bool onMarker = false;
+    for (int i = m_markers.size() - 1; i >= 0; --i) {
+        if (m_markers[i].rect.contains(pos)) {
+            hit = m_markers[i].slotIdx;
+            onMarker = true;
+            break;
+        }
+    }
+    if (hit < 0) {
+        for (int i = m_spans.size() - 1; i >= 0; --i) {
+            if (m_spans[i].rect.contains(pos)) {
+                hit = m_spans[i].slotIdx;
+                break;
+            }
+        }
+    }
+    setCursor(onMarker ? Qt::SizeHorCursor : (hit >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor));
+    if (hit != m_hoverSlot) {
+        m_hoverSlot = hit;
+        update();
+    }
+    if (hit >= 0 && hit < m_slots.size()) {
+        const QString tip = QStringLiteral("Slot #%1: %2%3")
+            .arg(hit)
+            .arg(RctProtocol::formatScheduleSlot(m_slots[hit]))
+            .arg(onMarker ? QStringLiteral("\n(Ziehen zum Verschieben · Shift = 1-Min-Schritte)") : QString());
+        QToolTip::showText(event->globalPosition().toPoint(), tip, this);
+    } else {
+        QToolTip::hideText();
+    }
+}
+
+void ScheduleTimelineWidget::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_dragSlot >= 0) {
+        m_dragSlot = -1;
+        setCursor(Qt::ArrowCursor);
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void ScheduleTimelineWidget::leaveEvent(QEvent*) {
+    if (m_dragSlot < 0) {
+        m_hoverSlot = -1;
+        setCursor(Qt::ArrowCursor);
+        update();
+    }
+    QToolTip::hideText();
 }
 
 } // namespace rct

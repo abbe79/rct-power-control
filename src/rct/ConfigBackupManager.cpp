@@ -27,6 +27,13 @@ bool ConfigBackupManager::savePreWriteBackup(const BackupRecord& rec, QString* s
     safeName.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")), QStringLiteral("_"));
     const QString path = QStringLiteral("%1/%2_%3.json").arg(dir, stamp, safeName);
 
+    auto toJsonVal = [](const QVariant& v) -> QJsonValue {
+        if (v.metaType().id() == QMetaType::QByteArray) {
+            return QJsonValue(QStringLiteral("hex:") + QString::fromLatin1(v.toByteArray().toHex()));
+        }
+        return QJsonValue::fromVariant(v);
+    };
+
     QJsonObject obj;
     obj[QStringLiteral("timestamp")] = rec.timestampIso.isEmpty()
         ? QDateTime::currentDateTime().toString(Qt::ISODate)
@@ -36,8 +43,8 @@ bool ConfigBackupManager::savePreWriteBackup(const BackupRecord& rec, QString* s
     obj[QStringLiteral("oid_hex")] = QStringLiteral("0x%1").arg(rec.oid, 8, 16, QLatin1Char('0')).toUpper();
     obj[QStringLiteral("oid_name")] = rec.oidName;
     obj[QStringLiteral("data_type")] = rec.dataType;
-    obj[QStringLiteral("old_value")] = QJsonValue::fromVariant(rec.oldValue);
-    obj[QStringLiteral("new_value")] = QJsonValue::fromVariant(rec.newValue);
+    obj[QStringLiteral("old_value")] = toJsonVal(rec.oldValue);
+    obj[QStringLiteral("new_value")] = toJsonVal(rec.newValue);
     obj[QStringLiteral("old_display")] = rec.oldDisplay;
     obj[QStringLiteral("new_display")] = rec.newDisplay;
 
@@ -70,8 +77,14 @@ QVector<BackupRecord> ConfigBackupManager::listBackups() {
         r.oid = o.value(QStringLiteral("oid_hex")).toString().toUInt(&ok, 16);
         r.oidName = o.value(QStringLiteral("oid_name")).toString();
         r.dataType = o.value(QStringLiteral("data_type")).toString();
-        r.oldValue = o.value(QStringLiteral("old_value")).toVariant();
-        r.newValue = o.value(QStringLiteral("new_value")).toVariant();
+        auto fromJsonVal = [](const QJsonValue& jv) -> QVariant {
+            if (jv.isString() && jv.toString().startsWith(QStringLiteral("hex:"))) {
+                return QVariant(QByteArray::fromHex(jv.toString().mid(4).toLatin1()));
+            }
+            return jv.toVariant();
+        };
+        r.oldValue = fromJsonVal(o.value(QStringLiteral("old_value")));
+        r.newValue = fromJsonVal(o.value(QStringLiteral("new_value")));
         r.oldDisplay = o.value(QStringLiteral("old_display")).toString();
         r.newDisplay = o.value(QStringLiteral("new_display")).toString();
         out.append(r);

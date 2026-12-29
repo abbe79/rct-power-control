@@ -54,6 +54,7 @@ private:
     bool openConnection(QTcpSocket& sock, int connectTimeoutMs = 4500);
     std::optional<QByteArray> readRawOid(QTcpSocket& sock, FrameParser& parser, quint32 oid, int timeoutMs = 2200, int maxAttempts = 2, bool abortOnPriority = false);
     std::optional<QByteArray> writeAndReadOid(QTcpSocket& sock, FrameParser& parser, quint32 oid, const QByteArray& payload, int timeoutMs = 4500);
+    void applyWrittenValueToSnapshot(quint32 targetOid, const QVariant& value);
 
     QString m_host = QStringLiteral("192.168.178.100");
     int m_port = 8899;
@@ -109,6 +110,8 @@ private:
     QTimer m_timer;
     bool m_paused = false;
     bool m_busy = false;
+    bool m_pendingSlowPoll = false;
+    bool m_pendingLiveCells = false;
     int m_tick = 0;
 };
 

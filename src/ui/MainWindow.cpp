@@ -128,8 +128,8 @@ void MainWindow::buildMenuBar() {
     connect(aboutAct, &QAction::triggered, this, [this] {
         QMessageBox::about(
             this,
-            QStringLiteral("Über RCT Power Control v1.3.0"),
-            QStringLiteral("<b>RCT Power Control v1.3.0</b><br><br>"
+            QStringLiteral("Über RCT Power Control v1.4.0"),
+            QStringLiteral("<b>RCT Power Control v1.4.0</b><br><br>"
                            "Native C++20 / Qt6 Desktop-Anwendung für RCT Power Wechselrichter &amp; Batteriespeicher "
                            "(lokal über TCP Port 8899, ohne Cloud).<br><br>"
                            "• 897 RCT-Register &amp; 96-Zellen-Heatmap<br>"
@@ -162,6 +162,7 @@ void MainWindow::buildToolbar() {
     auto* connectBtn = new QPushButton(themeIcon(QStringLiteral("network-connect")), QStringLiteral("Verbinden"), tb);
     connect(connectBtn, &QPushButton::clicked, this, [this] {
         saveSettings();
+        m_settingsPage->clearAllDirty();
         m_overviewPage->clearChart();
         m_controller->setTarget(m_hostEdit->text(), m_portSpin->value());
         m_controller->requestImmediatePoll(true, true);
@@ -205,6 +206,7 @@ void MainWindow::buildToolbar() {
 
     auto* syncBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Jetzt lesen"), tb);
     connect(syncBtn, &QPushButton::clicked, this, [this] {
+        m_settingsPage->clearAllDirty();
         m_controller->requestImmediatePoll(true, true);
     });
     tb->addWidget(syncBtn);
@@ -368,9 +370,10 @@ void MainWindow::wireSignals() {
     connect(m_controller, &RctController::timeseriesReady, m_historyPage, &HistoryPage::onTimeseriesLoaded);
     connect(m_controller, &RctController::eventLogReady, m_historyPage, &HistoryPage::onEventLogLoaded);
 
-    connect(m_controller, &RctController::writeCompleted, this, [this](quint32, bool ok, const QString& msg, const QVariant&) {
+    connect(m_controller, &RctController::writeCompleted, this, [this](quint32 oid, bool ok, const QString& msg, const QVariant&) {
         m_backupPage->refreshBackups();
         if (ok) {
+            m_settingsPage->clearDirtyForOid(oid);
             statusBar()->showMessage(msg, 6000);
             m_postWritePollTimer->start();
         } else {
@@ -381,6 +384,7 @@ void MainWindow::wireSignals() {
     connect(m_controller, &RctController::batchWriteCompleted, this, [this](bool allOk, const QString& summary) {
         m_backupPage->refreshBackups();
         if (allOk) {
+            m_settingsPage->clearAllDirty();
             statusBar()->showMessage(QStringLiteral("Szenario / Batch erfolgreich geschrieben."), 6000);
             m_postWritePollTimer->start();
         } else {
@@ -454,6 +458,9 @@ void MainWindow::wireSignals() {
     connect(m_settingsPage, &SettingsPage::requestSaveFlash, this, &MainWindow::confirmAndSaveFlash);
     connect(m_settingsPage, &SettingsPage::requestElevateRole, this, &MainWindow::trySetRole);
     connect(m_settingsPage, &SettingsPage::requestRefreshSchedules, this, [this] {
+        for (int i = 0; i < 10; ++i) {
+            m_settingsPage->clearDirtyForOid(RctProtocol::scheduleOidForSlot(i));
+        }
         m_controller->requestImmediatePoll(true, false);
     });
     connect(m_explorerPage, &OidExplorerPage::requestWrite, this, &MainWindow::confirmAndWrite);

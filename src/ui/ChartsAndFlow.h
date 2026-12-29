@@ -137,4 +137,49 @@ private:
     int m_hoverIdx = -1;
 };
 
+/**
+ * Interactive 7-day x 24h visual timeline for RCT internal schedule slots (power_mng.schedule[0..9]).
+ * Clicking a marker or span selects the slot; dragging a start marker shifts the trigger time.
+ */
+class ScheduleTimelineWidget : public QWidget {
+    Q_OBJECT
+public:
+    explicit ScheduleTimelineWidget(QWidget* parent = nullptr);
+    void setSlots(const QVector<ScheduleSlot>& slotsList);
+    void setSelectedSlot(int slotIndex);
+
+signals:
+    void slotSelected(int slotIndex);
+    void slotTimeDragged(int slotIndex, quint32 newTimeOfDaySec);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+
+private:
+    struct HitMarker {
+        int slotIdx = -1;
+        int day = 0;
+        QRectF rect;
+    };
+    struct HitSpan {
+        int slotIdx = -1;
+        int day = 0;
+        QRectF rect;
+    };
+
+    QRectF plotRect() const;
+    quint32 secFromX(qreal x, bool fineSnap) const;
+
+    QVector<ScheduleSlot> m_slots;
+    int m_selectedSlot = -1;
+    int m_hoverSlot = -1;
+    int m_dragSlot = -1;
+    QVector<HitMarker> m_markers;
+    QVector<HitSpan> m_spans;
+};
+
 } // namespace rct

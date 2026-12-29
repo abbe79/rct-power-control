@@ -425,11 +425,19 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
         s.netPrivacy.netDevices = readU8(oid::kNetDevices, s.netPrivacy.netDevices);
         s.netPrivacy.netSlaves = readU8(oid::kNetSlaves, s.netPrivacy.netSlaves);
 
-        QStringList slotsList;
+        QVector<ScheduleSlot> slotsList;
         slotsList.reserve(10);
         for (int i = 0; i < 10; ++i) {
-            const QString prevSlot = (i < s.scheduleSlots.size()) ? s.scheduleSlots[i] : QString();
-            slotsList.append(readStr(oid::kSchedule[i], prevSlot));
+            ScheduleSlot prevSlot;
+            prevSlot.index = i;
+            if (i < s.scheduleSlots.size()) {
+                prevSlot = s.scheduleSlots[i];
+            }
+            if (auto rawSched = readRawOid(sock, parser, oid::kSchedule[i], 900, 1, true)) {
+                slotsList.append(RctProtocol::decodeScheduleSlot(i, *rawSched));
+            } else {
+                slotsList.append(prevSlot);
+            }
         }
         s.scheduleSlots = slotsList;
         s.pvAEnabled = readBool(oid::kDcAEn, s.pvAEnabled);
@@ -589,6 +597,11 @@ void RctWorker::readOidList(const QVector<quint32>& oids) {
             r.ok = false;
             r.error = QStringLiteral("Timeout / keine Antwort");
             r.displayText = QStringLiteral("(Fehler)");
+        } else if (RctProtocol::isScheduleOid(id)) {
+            r.value = *raw;
+            r.ok = true;
+            r.displayText = RctProtocol::formatScheduleSlot(
+                RctProtocol::decodeScheduleSlot(RctProtocol::scheduleSlotIndex(id), *raw));
         } else {
             bool ok = false;
             RctDataType dt = info ? info->responseType : RctDataType::Unknown;
@@ -625,13 +638,20 @@ void RctWorker::writeParameter(quint32 targetOid, const QVariant& value, const Q
     }
 
     FrameParser parser;
+    const bool isSched = RctProtocol::isScheduleOid(targetOid);
+    const int schedIdx = RctProtocol::scheduleSlotIndex(targetOid);
     // 1. Read old value first for automatic pre-write backup!
     QVariant oldVal;
     QString oldDisp = QStringLiteral("(unbekannt)");
     if (auto rawOld = readRawOid(sock, parser, targetOid, 1400, 1, false)) {
-        bool okOld = false;
-        oldVal = RctProtocol::decodeScalar(info->responseType, *rawOld, &okOld);
-        if (okOld) oldDisp = RctProtocol::formatValue(*info, oldVal);
+        if (isSched) {
+            oldVal = *rawOld;
+            oldDisp = RctProtocol::formatScheduleSlot(RctProtocol::decodeScheduleSlot(schedIdx, *rawOld));
+        } else {
+            bool okOld = false;
+            oldVal = RctProtocol::decodeScalar(info->responseType, *rawOld, &okOld);
+            if (okOld) oldDisp = RctProtocol::formatValue(*info, oldVal);
+        }
     }
 
     BackupRecord backup;
@@ -648,28 +668,89 @@ void RctWorker::writeParameter(quint32 targetOid, const QVariant& value, const Q
     QString backupPath;
     ConfigBackupManager::savePreWriteBackup(backup, &backupPath);
 
-    // 2. Send WRITE frame
-    const QByteArray tx = RctProtocol::makeWriteFrame(targetOid, *encoded);
-    sock.write(tx);
-    if (!sock.waitForBytesWritten(1500)) {
-        sock.disconnectFromHost();
-        emit writeCompleted(targetOid, false, QStringLiteral("Senden des Schreib-Frames fehlgeschlagen"), {});
-        return;
-    }
-    QThread::msleep(80);
+    auto matchesExpected = [&](const QByteArray& rawBack, const QVariant& decodedBack) -> bool {
+        if (isSched) {
+            if (rawBack.size() < 12 || encoded->size() < 12) return false;
+            const ScheduleSlot expSlot = RctProtocol::decodeScheduleSlot(schedIdx, *encoded);
+            const ScheduleSlot gotSlot = RctProtocol::decodeScheduleSlot(schedIdx, rawBack);
+            if (!expSlot.valid) {
+                return !gotSlot.valid;
+            }
+            return rawBack.left(12) == encoded->left(12);
+        }
+        switch (info->responseType) {
+        case RctDataType::Float:
+            return std::abs(decodedBack.toDouble() - value.toDouble()) <= 0.02;
+        case RctDataType::Bool:
+            return decodedBack.toBool() == value.toBool();
+        case RctDataType::UInt8:
+        case RctDataType::Int8:
+        case RctDataType::UInt16:
+        case RctDataType::Int16:
+        case RctDataType::UInt32:
+        case RctDataType::Int32:
+        case RctDataType::Enum:
+            return decodedBack.toLongLong() == value.toLongLong();
+        default:
+            return decodedBack.toString() == value.toString();
+        }
+    };
 
-    // 3. Read back to verify!
+    // 2. Send WRITE frame + readback verification (with 1x automatic retry if dropped)
+    const QByteArray tx = RctProtocol::makeWriteFrame(targetOid, *encoded);
     QVariant verifiedVal;
     QString verifiedDisp;
     bool verifyOk = false;
-    if (auto rawVerify = readRawOid(sock, parser, targetOid, 1600, 1, false)) {
-        verifiedVal = RctProtocol::decodeScalar(info->responseType, *rawVerify, &verifyOk);
-        if (verifyOk) verifiedDisp = RctProtocol::formatValue(*info, verifiedVal);
+    bool matched = false;
+    int retriesUsed = 0;
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        sock.write(tx);
+        if (!sock.waitForBytesWritten(1500)) {
+            sock.disconnectFromHost();
+            emit writeCompleted(targetOid, false, QStringLiteral("Senden des Schreib-Frames fehlgeschlagen"), {});
+            return;
+        }
+        QThread::msleep(attempt == 0 ? 120 : 180);
+
+        verifyOk = false;
+        matched = false;
+        verifiedVal.clear();
+        verifiedDisp.clear();
+        if (auto rawVerify = readRawOid(sock, parser, targetOid, 1600, 1, false)) {
+            if (isSched) {
+                verifiedVal = *rawVerify;
+                verifiedDisp = RctProtocol::formatScheduleSlot(RctProtocol::decodeScheduleSlot(schedIdx, *rawVerify));
+                verifyOk = true;
+            } else {
+                verifiedVal = RctProtocol::decodeScalar(info->responseType, *rawVerify, &verifyOk);
+                if (verifyOk) verifiedDisp = RctProtocol::formatValue(*info, verifiedVal);
+            }
+            if (verifyOk) {
+                matched = matchesExpected(*rawVerify, verifiedVal);
+            }
+        }
+        if (matched) break;
+        retriesUsed = attempt + 1;
     }
 
     sock.disconnectFromHost();
+    applyWrittenValueToSnapshot(targetOid, verifyOk ? verifiedVal : value);
+    if (m_lastSnapshot.valid) {
+        emit telemetryUpdated(m_lastSnapshot);
+    }
+
+    if (verifyOk && !matched && (isSched || (oldDisp == verifiedDisp && oldDisp != backup.newDisplay))) {
+        const QString warnMsg = QStringLiteral("%1 wurde vom WR nicht übernommen (bleibt %2). Bitte erneut versuchen.")
+            .arg(info->name, verifiedDisp);
+        emit logMessage(QStringLiteral("WARN"), warnMsg);
+        emit writeCompleted(targetOid, false, warnMsg, verifiedVal);
+        return;
+    }
+
+    const QString retrySuffix = (retriesUsed > 0 && matched) ? QStringLiteral(", Retry OK") : QString();
     const QString msg = verifyOk
-        ? QStringLiteral("%1 geändert: %2 → %3 (Backup gespeichert)").arg(info->name, oldDisp, verifiedDisp)
+        ? QStringLiteral("%1 geändert: %2 → %3 (Backup gespeichert%4)").arg(info->name, oldDisp, verifiedDisp, retrySuffix)
         : QStringLiteral("%1 gesendet (Rücklesen ausstehend, Backup gespeichert)").arg(info->name);
     emit logMessage(QStringLiteral("WRITE"), msg);
     emit writeCompleted(targetOid, true, msg, verifiedVal);
@@ -706,13 +787,20 @@ void RctWorker::writeParameterBatch(const QVector<BatchWriteItem>& items, const 
             continue;
         }
 
+        const bool isSched = RctProtocol::isScheduleOid(item.oid);
+        const int schedIdx = RctProtocol::scheduleSlotIndex(item.oid);
         // 1. Pre-write live read + automatic JSON backup
         QVariant oldVal;
         QString oldDisp = QStringLiteral("(unbekannt)");
         if (auto rawOld = readRawOid(sock, parser, item.oid, 1400, 1, false)) {
-            bool okOld = false;
-            oldVal = RctProtocol::decodeScalar(info->responseType, *rawOld, &okOld);
-            if (okOld) oldDisp = RctProtocol::formatValue(*info, oldVal);
+            if (isSched) {
+                oldVal = *rawOld;
+                oldDisp = RctProtocol::formatScheduleSlot(RctProtocol::decodeScheduleSlot(schedIdx, *rawOld));
+            } else {
+                bool okOld = false;
+                oldVal = RctProtocol::decodeScalar(info->responseType, *rawOld, &okOld);
+                if (okOld) oldDisp = RctProtocol::formatValue(*info, oldVal);
+            }
         }
 
         BackupRecord backup;
@@ -735,20 +823,33 @@ void RctWorker::writeParameterBatch(const QVector<BatchWriteItem>& items, const 
             details.append(QStringLiteral("%1: Senden fehlgeschlagen").arg(info->name));
             continue;
         }
-        QThread::msleep(80);
+        QThread::msleep(120);
 
         // 3. Readback verification
         QString verDisp = backup.newDisplay;
+        QVariant effVal = item.value;
         if (auto rawVer = readRawOid(sock, parser, item.oid, 1600, 1, false)) {
-            bool okVer = false;
-            QVariant verVal = RctProtocol::decodeScalar(info->responseType, *rawVer, &okVer);
-            if (okVer) verDisp = RctProtocol::formatValue(*info, verVal);
+            if (isSched) {
+                effVal = *rawVer;
+                verDisp = RctProtocol::formatScheduleSlot(RctProtocol::decodeScheduleSlot(schedIdx, *rawVer));
+            } else {
+                bool okVer = false;
+                QVariant verVal = RctProtocol::decodeScalar(info->responseType, *rawVer, &okVer);
+                if (okVer) {
+                    effVal = verVal;
+                    verDisp = RctProtocol::formatValue(*info, verVal);
+                }
+            }
         }
+        applyWrittenValueToSnapshot(item.oid, effVal);
         ++okCount;
         details.append(QStringLiteral("%1: %2 → %3").arg(info->name, oldDisp, verDisp));
     }
 
     sock.disconnectFromHost();
+    if (okCount > 0 && m_lastSnapshot.valid) {
+        emit telemetryUpdated(m_lastSnapshot);
+    }
     const bool allOk = (okCount == items.size());
     const QString summary = QStringLiteral("Batch abgeschlossen (%1/%2 OK):\n%3")
         .arg(okCount).arg(items.size()).arg(details.join(QLatin1Char('\n')));
@@ -789,14 +890,20 @@ void RctWorker::captureConfigSnapshot(const QVector<quint32>& oids, const QStrin
         if (!info) continue;
         auto raw = readRawOid(sock, parser, id, 2200);
         if (!raw) continue;
-        bool ok = false;
-        QVariant v = RctProtocol::decodeScalar(info->responseType, *raw, &ok);
-        if (!ok) continue;
         ConfigSnapshotEntry e;
         e.oid = id;
         e.name = info->name;
-        e.value = v;
-        e.displayText = RctProtocol::formatValue(*info, v);
+        if (RctProtocol::isScheduleOid(id)) {
+            e.value = *raw;
+            e.displayText = RctProtocol::formatScheduleSlot(
+                RctProtocol::decodeScheduleSlot(RctProtocol::scheduleSlotIndex(id), *raw));
+        } else {
+            bool ok = false;
+            QVariant v = RctProtocol::decodeScalar(info->responseType, *raw, &ok);
+            if (!ok) continue;
+            e.value = v;
+            e.displayText = RctProtocol::formatValue(*info, v);
+        }
         snap.entries.append(e);
     }
 
@@ -804,6 +911,58 @@ void RctWorker::captureConfigSnapshot(const QVector<quint32>& oids, const QStrin
     emit logMessage(QStringLiteral("INFO"),
         QStringLiteral("Komplett-Snapshot „%1“ erfasst (%2 Parameter).").arg(snap.label).arg(snap.entries.size()));
     emit configSnapshotCaptured(snap, {});
+}
+
+void RctWorker::applyWrittenValueToSnapshot(quint32 targetOid, const QVariant& value) {
+    if (!m_lastSnapshot.valid) return;
+    TelemetrySnapshot& s = m_lastSnapshot;
+    if (RctProtocol::isScheduleOid(targetOid)) {
+        const int idx = RctProtocol::scheduleSlotIndex(targetOid);
+        QByteArray raw;
+        if (value.metaType().id() == QMetaType::QByteArray) {
+            raw = value.toByteArray();
+        } else if (value.toString().startsWith(QStringLiteral("hex:"))) {
+            raw = QByteArray::fromHex(value.toString().mid(4).toLatin1());
+        }
+        while (s.scheduleSlots.size() < 10) {
+            ScheduleSlot empty;
+            empty.index = s.scheduleSlots.size();
+            s.scheduleSlots.append(empty);
+        }
+        if (idx >= 0 && idx < s.scheduleSlots.size()) {
+            s.scheduleSlots[idx] = RctProtocol::decodeScheduleSlot(idx, raw);
+        }
+        return;
+    }
+    switch (targetOid) {
+    case oid::kSocStrategy:
+        s.socStrategyCode = value.toInt();
+        s.socStrategyLabel = RctProtocol::socStrategyLabel(s.socStrategyCode);
+        break;
+    case oid::kSocMin: s.batterySocMinPct = value.toFloat() * 100.0f; break;
+    case oid::kSocMax: s.batterySocMaxPct = value.toFloat() * 100.0f; break;
+    case oid::kSocMinIsland: s.batterySocMinIslandPct = value.toFloat() * 100.0f; break;
+    case oid::kUseGridPower: s.useGridPowerEnable = value.toBool(); break;
+    case oid::kBatPowerExtern: s.batteryPowerExternW = value.toFloat(); break;
+    case oid::kSocTargetSet: s.socTargetSetPct = value.toFloat() * 100.0f; break;
+    case oid::kMaxSolarWp: s.maxSolarWp = value.toFloat(); break;
+    case oid::kPowerReduction: s.powerReductionRatio = value.toFloat(); break;
+    case oid::kCalibInterval: s.batteryCalibIntervalDays = value.toInt(); break;
+    case oid::kCalibDaysInAdvance: s.batteryCalibDaysInAdvance = value.toInt(); break;
+    case oid::kCalibPower: s.batteryCalibChargeW = value.toFloat(); break;
+    case oid::kCalibDischargePower: s.batteryCalibDischargeW = value.toFloat(); break;
+    case oid::kNextCalib: s.batteryNextCalibEpoch = static_cast<qint64>(value.toUInt()); break;
+    case oid::kDispBright: s.displayBrightness = value.toInt(); break;
+    case oid::kDispContrast: s.displayContrast = value.toInt(); break;
+    case oid::kDispDir: s.displayRotated = value.toBool(); break;
+    case oid::kRelayMode: s.relay.mode = value.toInt(); break;
+    case oid::kRelayEval: s.relay.evalValue = value.toInt(); break;
+    case oid::kRelayOnW: s.relay.onThresholdW = value.toFloat(); break;
+    case oid::kRelayOffW: s.relay.offThresholdW = value.toFloat(); break;
+    case oid::kRelayOnDelay: s.relay.onDelayS = value.toFloat(); break;
+    case oid::kRelayOffDelay: s.relay.offDelayS = value.toFloat(); break;
+    default: break;
+    }
 }
 
 void RctWorker::saveParametersToFlash() {
@@ -971,16 +1130,31 @@ RctController::RctController(QObject* parent) : QObject(parent) {
     m_worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
 
-    connect(m_worker, &RctWorker::telemetryUpdated, this, [this](const TelemetrySnapshot& s) {
+    auto flushPendingPoll = [this] {
+        if (m_pendingSlowPoll || m_pendingLiveCells) {
+            const bool slow = m_pendingSlowPoll;
+            const bool cells = m_pendingLiveCells;
+            m_pendingSlowPoll = false;
+            m_pendingLiveCells = false;
+            m_busy = true;
+            QMetaObject::invokeMethod(m_worker, "pollTelemetry", Qt::QueuedConnection,
+                                      Q_ARG(bool, slow), Q_ARG(bool, cells));
+        }
+    };
+
+    connect(m_worker, &RctWorker::telemetryUpdated, this, [this, flushPendingPoll](const TelemetrySnapshot& s) {
         m_busy = false;
         emit telemetryUpdated(s);
+        flushPendingPoll();
     });
-    connect(m_worker, &RctWorker::pollFinished, this, [this] {
+    connect(m_worker, &RctWorker::pollFinished, this, [this, flushPendingPoll] {
         m_busy = false;
+        flushPendingPoll();
     });
-    connect(m_worker, &RctWorker::connectionError, this, [this](const QString& e) {
+    connect(m_worker, &RctWorker::connectionError, this, [this, flushPendingPoll](const QString& e) {
         m_busy = false;
         emit connectionError(e);
+        flushPendingPoll();
     });
     connect(m_worker, &RctWorker::oidsRead, this, &RctController::oidsRead);
     connect(m_worker, &RctWorker::writeCompleted, this, &RctController::writeCompleted);
@@ -1042,6 +1216,11 @@ void RctController::onPollTimer() {
 }
 
 void RctController::requestImmediatePoll(bool includeSlow, bool includeLiveCells) {
+    if (m_busy) {
+        m_pendingSlowPoll |= includeSlow;
+        m_pendingLiveCells |= includeLiveCells;
+        return;
+    }
     m_busy = true;
     QMetaObject::invokeMethod(m_worker, "pollTelemetry", Qt::QueuedConnection,
                               Q_ARG(bool, includeSlow), Q_ARG(bool, includeLiveCells));

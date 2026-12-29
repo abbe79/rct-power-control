@@ -205,6 +205,25 @@ struct ConfigDiffRow {
     bool changed = false;
 };
 
+enum class ScheduleMode : quint8 {
+    Charge = 0,     // Laden (paramValue = W)
+    Discharge = 1,  // Entladen (paramValue = W)
+    SocTarget = 2,  // SOC Ziel (paramValue = 0.0..1.0)
+    Internal = 3,   // Intern (paramValue = 0.0)
+};
+
+struct ScheduleSlot {
+    int index = 0;                            // 0..9
+    bool valid = false;                       // Bit 12 (0x1000): slot exists/valid
+    bool enabled = false;                     // Bit 0  (0x0001): active switch
+    ScheduleMode mode = ScheduleMode::Charge; // Bits 1..3
+    bool useWeekdays = true;                  // Bit 4  (0x0010): "Wochentage auswählen"
+    quint8 weekdayMask = 0x7F;                // Bit 0=Mo .. Bit 6=So (wire Bits 5..11)
+    quint32 timeOfDaySec = 0;                 // Bytes 4..7 (0..86399, seconds since midnight)
+    float paramValue = 0.0f;                  // Bytes 8..11 (W or 0.0..1.0 or 0.0)
+    QByteArray rawBytes;                      // 24 raw bytes
+};
+
 struct TelemetrySnapshot {
     bool valid = false;
     qint64 updatedAtMs = 0;
@@ -229,7 +248,7 @@ struct TelemetrySnapshot {
     int batteryCalibDaysInAdvance = 0;
     RelayConfig relay;
     NetworkPrivacyInfo netPrivacy;
-    QStringList scheduleSlots;
+    QVector<ScheduleSlot> scheduleSlots;
     QVector<FaultItem> activeFaults;
 
     // PV DC

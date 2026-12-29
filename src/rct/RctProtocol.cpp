@@ -297,7 +297,14 @@ std::optional<QByteArray> RctProtocol::encodeValue(RctDataType type, const QVari
         return out;
     }
     case RctDataType::String: {
-        return value.toString().toUtf8();
+        if (value.metaType().id() == QMetaType::QByteArray) {
+            return value.toByteArray();
+        }
+        const QString s = value.toString();
+        if (s.startsWith(QStringLiteral("hex:"))) {
+            return QByteArray::fromHex(s.mid(4).toLatin1());
+        }
+        return s.toUtf8();
     }
     default:
         return std::nullopt;
@@ -359,6 +366,20 @@ QVariant RctProtocol::decodeScalar(RctDataType type, const QByteArray& payload, 
 
 QString RctProtocol::formatValue(const RctOidInfo& info, const QVariant& value) {
     if (!value.isValid()) return QStringLiteral("—");
+    if (isScheduleOid(info.id)) {
+        QByteArray raw;
+        if (value.metaType().id() == QMetaType::QByteArray) {
+            raw = value.toByteArray();
+        } else {
+            const QString s = value.toString();
+            if (s.startsWith(QStringLiteral("hex:"))) {
+                raw = QByteArray::fromHex(s.mid(4).toLatin1());
+            } else {
+                raw = s.toLatin1();
+            }
+        }
+        return formatScheduleSlot(decodeScheduleSlot(scheduleSlotIndex(info.id), raw));
+    }
     if (info.responseType == RctDataType::Bool) {
         return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
     }
@@ -381,6 +402,122 @@ QString RctProtocol::formatValue(const RctOidInfo& info, const QVariant& value) 
     }
     QString s = value.toString();
     return info.unit.isEmpty() ? s : QStringLiteral("%1 %2").arg(s, info.unit);
+}
+
+namespace {
+constexpr quint32 kScheduleOids[10] = {
+    0x011F41DBu, 0xE24B00BDu, 0x15AB1A61u, 0x6599E3D3u, 0x592B13DFu,
+    0x9A33F9B7u, 0x40B07CA4u, 0xF52C0B50u, 0x47A1DACAu, 0x7AF0AD03u,
+};
+} // namespace
+
+bool RctProtocol::isScheduleOid(quint32 oid) {
+    return scheduleSlotIndex(oid) >= 0;
+}
+
+int RctProtocol::scheduleSlotIndex(quint32 oid) {
+    for (int i = 0; i < 10; ++i) {
+        if (kScheduleOids[i] == oid) return i;
+    }
+    return -1;
+}
+
+quint32 RctProtocol::scheduleOidForSlot(int index) {
+    return (index >= 0 && index < 10) ? kScheduleOids[index] : 0u;
+}
+
+ScheduleSlot RctProtocol::decodeScheduleSlot(int index, const QByteArray& raw) {
+    ScheduleSlot s;
+    s.index = index;
+    s.rawBytes = raw;
+    if (raw.size() < 12) {
+        s.valid = false;
+        return s;
+    }
+    const auto* ptr = reinterpret_cast<const uchar*>(raw.constData());
+    const quint32 flags = qFromLittleEndian<quint32>(ptr);
+    const quint32 secOfDay = qFromLittleEndian<quint32>(ptr + 4);
+    const quint32 valBits = qFromLittleEndian<quint32>(ptr + 8);
+    float valF = 0.0f;
+    std::memcpy(&valF, &valBits, 4);
+
+    s.valid = (flags & 0x1000u) != 0;
+    s.enabled = (flags & 0x0001u) != 0;
+    const quint32 rawMode = (flags >> 1) & 0x07u;
+    s.mode = static_cast<ScheduleMode>(qMin<quint32>(rawMode, 3u));
+    s.useWeekdays = (flags & 0x0010u) != 0;
+    s.weekdayMask = static_cast<quint8>((flags >> 5) & 0x7Fu);
+    s.timeOfDaySec = secOfDay % 86400u;
+    s.paramValue = valF;
+    return s;
+}
+
+QByteArray RctProtocol::encodeScheduleSlot(const ScheduleSlot& slot) {
+    QByteArray out(24, '\0');
+    if (!slot.valid) {
+        return out;
+    }
+    quint32 flags = 0x1000u; // Bit 12: valid / present
+    if (slot.enabled) flags |= 0x0001u;
+    const quint32 modeBits = static_cast<quint32>(qMin<int>(static_cast<int>(slot.mode), 3));
+    flags |= (modeBits << 1) & 0x000Eu;
+    if (slot.useWeekdays) flags |= 0x0010u;
+    flags |= (static_cast<quint32>(slot.weekdayMask & 0x7Fu) << 5);
+
+    const quint32 secOfDay = slot.timeOfDaySec % 86400u;
+    const float param = (slot.mode == ScheduleMode::Internal) ? 0.0f : slot.paramValue;
+    quint32 valBits = 0;
+    std::memcpy(&valBits, &param, 4);
+
+    auto* dst = reinterpret_cast<uchar*>(out.data());
+    qToLittleEndian<quint32>(flags, dst);
+    qToLittleEndian<quint32>(secOfDay, dst + 4);
+    qToLittleEndian<quint32>(valBits, dst + 8);
+    return out;
+}
+
+QString RctProtocol::scheduleModeLabel(ScheduleMode mode) {
+    switch (mode) {
+    case ScheduleMode::Charge:    return QStringLiteral("Laden");
+    case ScheduleMode::Discharge: return QStringLiteral("Entladen");
+    case ScheduleMode::SocTarget: return QStringLiteral("SOC Ziel");
+    case ScheduleMode::Internal:  return QStringLiteral("Intern");
+    }
+    return QStringLiteral("Unbekannt");
+}
+
+QString RctProtocol::formatWeekdayMask(quint8 mask, bool useWeekdays) {
+    if (!useWeekdays) return QStringLiteral("Täglich (ohne Auswahl)");
+    const quint8 m = mask & 0x7Fu;
+    if (m == 0x7Fu) return QStringLiteral("Mo–So");
+    if (m == 0x1Fu) return QStringLiteral("Mo–Fr");
+    if (m == 0x60u) return QStringLiteral("Sa–So");
+    if (m == 0x00u) return QStringLiteral("Keine Tage");
+    static const char* kDays[7] = {"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+    QStringList parts;
+    for (int d = 0; d < 7; ++d) {
+        if (m & (1u << d)) parts.append(QLatin1String(kDays[d]));
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+QString RctProtocol::formatScheduleSlot(const ScheduleSlot& slot) {
+    if (!slot.valid) return QStringLiteral("Leer / Gelöscht");
+    const quint32 hh = (slot.timeOfDaySec / 3600u) % 24u;
+    const quint32 mm = (slot.timeOfDaySec % 3600u) / 60u;
+    const QString timeStr = QStringLiteral("%1:%2").arg(hh, 2, 10, QLatin1Char('0')).arg(mm, 2, 10, QLatin1Char('0'));
+
+    QString modeStr = scheduleModeLabel(slot.mode);
+    if (slot.mode == ScheduleMode::Charge || slot.mode == ScheduleMode::Discharge) {
+        modeStr += QStringLiteral(" (%1 W)").arg(slot.paramValue, 0, 'f', 0);
+    } else if (slot.mode == ScheduleMode::SocTarget) {
+        modeStr += QStringLiteral(" (%1 %)").arg(slot.paramValue * 100.0f, 0, 'f', 0);
+    }
+    QString text = QStringLiteral("%1 · %2 · %3").arg(timeStr, modeStr, formatWeekdayMask(slot.weekdayMask, slot.useWeekdays));
+    if (!slot.enabled) {
+        text += QStringLiteral(" (pausiert)");
+    }
+    return text;
 }
 
 QVector<CellLiveSample> RctProtocol::decodeBatteryModuleStatus(const QByteArray& payload) {

@@ -414,54 +414,113 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_tabs->addTab(relTab, themeIcon(QStringLiteral("switches")), QStringLiteral("Überschuss-Relais"));
 
     // ------------------------------------------------------------------------
-    // TAB 5: ZEITPLÄNE (power_mng.schedule[0..9])
+    // TAB 5: ZEITPLÄNE (power_mng.schedule[0..9] – 24-Byte Binärformat)
     // ------------------------------------------------------------------------
+    m_schedSlots.resize(10);
+    for (int i = 0; i < 10; ++i) {
+        m_schedSlots[i].index = i;
+    }
+
     auto* schedTab = new QWidget(m_tabs);
     auto* schedLay = new QVBoxLayout(schedTab);
-    auto* schedInfo = new QLabel(
-        QStringLiteral("Die 10 internen Zeitplan-Slots (<code>power_mng.schedule[0..9]</code>) werden als Roh-Strings im Wechselrichter gespeichert. "
-                       "Hinweis: Dynamische Stromtarif-Automatik (aWATTar / Tibber) findest du im Tab <b>„Energiemanagement“</b>."),
-        schedTab);
-    schedInfo->setWordWrap(true);
-    schedLay->addWidget(schedInfo);
+    schedLay->setSpacing(8);
 
+    // Strategy & action bar
     auto* schedBar = new QHBoxLayout();
+    m_schedStrategyLbl = new QLabel(QStringLiteral("SOC-Strategie: —"), schedTab);
+    m_schedStrategyLbl->setWordWrap(false);
+    m_schedStrategyToggleBtn = new QPushButton(themeIcon(QStringLiteral("view-calendar-list")),
+                                               QStringLiteral("Zeitplan aktivieren"), schedTab);
+    connect(m_schedStrategyToggleBtn, &QPushButton::clicked, this, [this] {
+        const bool isSched = (m_snap.socStrategyCode == 5);
+        const int targetCode = isSched ? 4 : 5;
+        emit requestWrite(0xF168B748u, targetCode, m_snap.socStrategyLabel, AccessRole::User);
+    });
+
     auto* readSchedBtn = new QPushButton(themeIcon(QStringLiteral("view-refresh")), QStringLiteral("Aus WR neu lesen"), schedTab);
-    auto* editSchedBtn = new QPushButton(themeIcon(QStringLiteral("document-edit")), QStringLiteral("Slot bearbeiten… (Installateur)"), schedTab);
-    connect(readSchedBtn, &QPushButton::clicked, this, &SettingsPage::requestRefreshSchedules);
-    connect(editSchedBtn, &QPushButton::clicked, this, [this] {
-        static const quint32 kSchedOids[10] = {
-            0x011F41DBu, 0xE24B00BDu, 0x15AB1A61u, 0x6599E3D3u, 0x592B13DFu,
-            0x9A33F9B7u, 0x40B07CA4u, 0xF52C0B50u, 0x47A1DACAu, 0x7AF0AD03u
-        };
-        const auto rows = m_scheduleTable->selectionModel()->selectedRows();
-        if (rows.isEmpty()) {
-            QMessageBox::information(this, QStringLiteral("Zeitplan-Slot"), QStringLiteral("Bitte zuerst einen Slot (0–9) in der Tabelle auswählen."));
+    connect(readSchedBtn, &QPushButton::clicked, this, [this] {
+        m_schedEditorDirty = false;
+        emit requestRefreshSchedules();
+    });
+
+    auto* pickFreeBtn = new QPushButton(themeIcon(QStringLiteral("list-add")), QStringLiteral("Freien Slot wählen"), schedTab);
+    connect(pickFreeBtn, &QPushButton::clicked, this, [this] {
+        int freeIdx = -1;
+        for (int i = 0; i < m_schedSlots.size(); ++i) {
+            if (!m_schedSlots[i].valid) {
+                freeIdx = i;
+                break;
+            }
+        }
+        if (freeIdx < 0) {
+            QMessageBox::information(this, QStringLiteral("Zeitpläne"),
+                                     QStringLiteral("Alle 10 Slots (0–9) sind bereits belegt. Bitte einen bestehenden Slot bearbeiten oder löschen."));
             return;
         }
-        const int r = rows.first().row();
-        if (r < 0 || r >= 10) return;
-        const QString curVal = m_scheduleTable->item(r, 2) ? m_scheduleTable->item(r, 2)->text() : QString();
-        bool ok = false;
-        const QString nextVal = QInputDialog::getText(
-            this,
-            QStringLiteral("Zeitplan-Slot #%1 bearbeiten").arg(r),
-            QStringLiteral("OID: power_mng.schedule[%1] (0x%2)\n\n"
-                           "Hinweis: Das exakte String-Format wird direkt von der WR-Firmware geparst. "
-                           "Vor dem Schreiben wird automatisch ein Backup angelegt.").arg(r).arg(kSchedOids[r], 8, 16, QLatin1Char('0')).toUpper(),
-            QLineEdit::Normal,
-            curVal == QStringLiteral("—") ? QString() : curVal,
-            &ok);
-        if (!ok) return;
-        emit requestWrite(kSchedOids[r], nextVal.trimmed(), curVal, AccessRole::Installer);
+        m_schedEditorDirty = false;
+        loadSlotIntoEditor(freeIdx);
+        // Pre-fill a sensible active draft for a brand-new slot
+        m_schedEditorLoading = true;
+        m_schedEnabledCheck->setChecked(true);
+        m_schedTimeEdit->setTime(QTime(6, 0));
+        m_schedModeCombo->setCurrentIndex(0);
+        updateScheduleParamControls(ScheduleMode::Charge, false);
+        m_schedParamSpin->setValue(1000.0);
+        m_schedUseWeekdaysCheck->setChecked(true);
+        for (int d = 0; d < 7; ++d) {
+            m_schedDayBtns[d]->setChecked(true);
+            m_schedDayBtns[d]->setEnabled(true);
+        }
+        m_schedEditorLoading = false;
+        syncDraftFromEditor();
+        m_schedEditorDirty = true;
+        refreshSchedulePreview();
+        refreshTimelineWithDraft();
     });
-    schedBar->addWidget(readSchedBtn);
-    schedBar->addWidget(editSchedBtn);
+
+    auto* flashSchedBtn = new QPushButton(themeIcon(QStringLiteral("document-save")), QStringLiteral("Im WR-Flash sichern"), schedTab);
+    connect(flashSchedBtn, &QPushButton::clicked, this, &SettingsPage::requestSaveFlash);
+
+    schedBar->addWidget(m_schedStrategyLbl);
+    schedBar->addWidget(m_schedStrategyToggleBtn);
     schedBar->addStretch();
+    schedBar->addWidget(readSchedBtn);
+    schedBar->addWidget(pickFreeBtn);
+    schedBar->addWidget(flashSchedBtn);
     schedLay->addLayout(schedBar);
 
-    m_scheduleTable = new QTableWidget(10, 3, schedTab);
-    m_scheduleTable->setHorizontalHeaderLabels({QStringLiteral("Slot"), QStringLiteral("OID (Hex)"), QStringLiteral("Aktueller Rohwert im WR")});
+    // Visual 7-day x 24h timeline
+    m_schedTimeline = new ScheduleTimelineWidget(schedTab);
+    m_schedTimeline->setSelectedSlot(0);
+    schedLay->addWidget(m_schedTimeline);
+
+    auto* legendRow = new QHBoxLayout();
+    legendRow->setSpacing(14);
+    auto addLegendDot = [&](const QString& colorHex, const QString& label) {
+        auto* dot = new QLabel(schedTab);
+        dot->setFixedSize(12, 12);
+        dot->setStyleSheet(QStringLiteral("background:%1; border-radius:3px;").arg(colorHex));
+        legendRow->addWidget(dot);
+        legendRow->addWidget(new QLabel(label, schedTab));
+    };
+    addLegendDot(QStringLiteral("#10b981"), QStringLiteral("Laden"));
+    addLegendDot(QStringLiteral("#f59e0b"), QStringLiteral("Entladen"));
+    addLegendDot(QStringLiteral("#3daee9"), QStringLiteral("SOC Ziel"));
+    addLegendDot(QStringLiteral("#8b5cf6"), QStringLiteral("Intern"));
+    auto* hintLbl = new QLabel(QStringLiteral("Startmarkierung ziehen = Uhrzeit ändern (Shift = 1-Min-Schritte) · Rote Linie = Jetzt"), schedTab);
+    setMutedLabel(hintLbl);
+    legendRow->addStretch();
+    legendRow->addWidget(hintLbl);
+    schedLay->addLayout(legendRow);
+
+    // Bottom splitter: 10-slot table (left) + editor panel (right)
+    auto* schedSplitter = new QSplitter(Qt::Horizontal, schedTab);
+
+    m_scheduleTable = new QTableWidget(10, 5, schedSplitter);
+    m_scheduleTable->setHorizontalHeaderLabels({
+        QStringLiteral("Slot"), QStringLiteral("Zeit"), QStringLiteral("Modus"),
+        QStringLiteral("Wert"), QStringLiteral("Wochentage")
+    });
     m_scheduleTable->verticalHeader()->setVisible(false);
     m_scheduleTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_scheduleTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -469,23 +528,458 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_scheduleTable->setAlternatingRowColors(true);
     m_scheduleTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_scheduleTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_scheduleTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_scheduleTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_scheduleTable->horizontalHeader()->setStretchLastSection(true);
-    {
-        static const quint32 kSchedOids[10] = {
-            0x011F41DBu, 0xE24B00BDu, 0x15AB1A61u, 0x6599E3D3u, 0x592B13DFu,
-            0x9A33F9B7u, 0x40B07CA4u, 0xF52C0B50u, 0x47A1DACAu, 0x7AF0AD03u
-        };
-        for (int i = 0; i < 10; ++i) {
-            m_scheduleTable->setItem(i, 0, new QTableWidgetItem(QStringLiteral("schedule[%1]").arg(i)));
-            m_scheduleTable->setItem(i, 1, new QTableWidgetItem(QStringLiteral("0x%1").arg(kSchedOids[i], 8, 16, QLatin1Char('0')).toUpper()));
-            m_scheduleTable->setItem(i, 2, new QTableWidgetItem(QStringLiteral("—")));
-        }
+    schedSplitter->addWidget(m_scheduleTable);
+
+    auto* editorBox = new QGroupBox(QStringLiteral("Slot-Editor"), schedSplitter);
+    editorBox->setMinimumWidth(330);
+    auto* edLay = new QVBoxLayout(editorBox);
+    edLay->setSpacing(8);
+
+    m_schedEditorTitle = new QLabel(QStringLiteral("<b>Slot #0</b>"), editorBox);
+    edLay->addWidget(m_schedEditorTitle);
+
+    auto* edForm = new QFormLayout();
+    m_schedEnabledCheck = new QCheckBox(QStringLiteral("Slot aktiv"), editorBox);
+    edForm->addRow(QStringLiteral("Status:"), m_schedEnabledCheck);
+
+    m_schedTimeEdit = new QTimeEdit(QTime(0, 0), editorBox);
+    m_schedTimeEdit->setDisplayFormat(QStringLiteral("HH:mm"));
+    edForm->addRow(QStringLiteral("Startzeit:"), m_schedTimeEdit);
+
+    m_schedModeCombo = new QComboBox(editorBox);
+    m_schedModeCombo->addItem(QStringLiteral("Laden"), static_cast<int>(ScheduleMode::Charge));
+    m_schedModeCombo->addItem(QStringLiteral("Entladen"), static_cast<int>(ScheduleMode::Discharge));
+    m_schedModeCombo->addItem(QStringLiteral("SOC Ziel"), static_cast<int>(ScheduleMode::SocTarget));
+    m_schedModeCombo->addItem(QStringLiteral("Intern"), static_cast<int>(ScheduleMode::Internal));
+    edForm->addRow(QStringLiteral("Arbeitsmodus:"), m_schedModeCombo);
+
+    m_schedParamLabel = new QLabel(QStringLiteral("Ladeleistung:"), editorBox);
+    m_schedParamSpin = new QDoubleSpinBox(editorBox);
+    m_schedParamSpin->setRange(0.0, 10000.0);
+    m_schedParamSpin->setSingleStep(50.0);
+    m_schedParamSpin->setDecimals(1);
+    m_schedParamSpin->setSuffix(QStringLiteral(" W"));
+    edForm->addRow(m_schedParamLabel, m_schedParamSpin);
+    edLay->addLayout(edForm);
+
+    m_schedUseWeekdaysCheck = new QCheckBox(QStringLiteral("Wochentage auswählen"), editorBox);
+    m_schedUseWeekdaysCheck->setChecked(true);
+    edLay->addWidget(m_schedUseWeekdaysCheck);
+
+    auto* daysRow = new QHBoxLayout();
+    daysRow->setSpacing(4);
+    static const char* kDayShort[7] = {"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+    for (int d = 0; d < 7; ++d) {
+        auto* btn = new QPushButton(QLatin1String(kDayShort[d]), editorBox);
+        btn->setCheckable(true);
+        btn->setChecked(true);
+        btn->setMinimumWidth(34);
+        m_schedDayBtns[d] = btn;
+        daysRow->addWidget(btn);
     }
-    schedLay->addWidget(m_scheduleTable, 1);
+    edLay->addLayout(daysRow);
+
+    auto* quickDaysRow = new QHBoxLayout();
+    auto* allDaysBtn = new QPushButton(QStringLiteral("Alle"), editorBox);
+    auto* workDaysBtn = new QPushButton(QStringLiteral("Mo–Fr"), editorBox);
+    auto* wkndDaysBtn = new QPushButton(QStringLiteral("Sa–So"), editorBox);
+    quickDaysRow->addWidget(allDaysBtn);
+    quickDaysRow->addWidget(workDaysBtn);
+    quickDaysRow->addWidget(wkndDaysBtn);
+    quickDaysRow->addStretch();
+    edLay->addLayout(quickDaysRow);
+
+    m_schedPreviewLbl = new QLabel(editorBox);
+    m_schedPreviewLbl->setWordWrap(true);
+    setMutedLabel(m_schedPreviewLbl);
+    QFont pf = m_schedPreviewLbl->font();
+    pf.setPointSizeF(8.5);
+    m_schedPreviewLbl->setFont(pf);
+    edLay->addWidget(m_schedPreviewLbl);
+
+    edLay->addStretch();
+
+    auto* edBtnRow = new QHBoxLayout();
+    m_schedWriteBtn = new QPushButton(themeIcon(QStringLiteral("document-save")), QStringLiteral("In WR schreiben"), editorBox);
+    m_schedDeleteBtn = new QPushButton(themeIcon(QStringLiteral("edit-delete")), QStringLiteral("Slot löschen"), editorBox);
+    edBtnRow->addWidget(m_schedWriteBtn, 1);
+    edBtnRow->addWidget(m_schedDeleteBtn);
+    edLay->addLayout(edBtnRow);
+
+    schedSplitter->addWidget(editorBox);
+    schedSplitter->setStretchFactor(0, 3);
+    schedSplitter->setStretchFactor(1, 2);
+    schedLay->addWidget(schedSplitter, 1);
+
+    // Wire interactive editor signals
+    auto markSchedDirty = [this] {
+        if (m_schedEditorLoading) return;
+        syncDraftFromEditor();
+        m_schedEditorDirty = true;
+        refreshSchedulePreview();
+        refreshTimelineWithDraft();
+    };
+
+    connect(m_schedEnabledCheck, &QCheckBox::toggled, this, [markSchedDirty](bool) { markSchedDirty(); });
+    connect(m_schedTimeEdit, &QTimeEdit::timeChanged, this, [markSchedDirty](const QTime&) { markSchedDirty(); });
+    connect(m_schedModeCombo, &QComboBox::currentIndexChanged, this, [this, markSchedDirty](int) {
+        if (m_schedEditorLoading) return;
+        const auto mode = static_cast<ScheduleMode>(m_schedModeCombo->currentData().toInt());
+        m_schedEditorLoading = true;
+        updateScheduleParamControls(mode, false);
+        m_schedEditorLoading = false;
+        markSchedDirty();
+    });
+    connect(m_schedParamSpin, &QDoubleSpinBox::valueChanged, this, [markSchedDirty](double) { markSchedDirty(); });
+    connect(m_schedUseWeekdaysCheck, &QCheckBox::toggled, this, [this, markSchedDirty](bool checked) {
+        for (int d = 0; d < 7; ++d) m_schedDayBtns[d]->setEnabled(checked);
+        markSchedDirty();
+    });
+    for (int d = 0; d < 7; ++d) {
+        connect(m_schedDayBtns[d], &QPushButton::toggled, this, [markSchedDirty](bool) { markSchedDirty(); });
+    }
+    auto applyDayMask = [this, markSchedDirty](quint8 mask) {
+        m_schedEditorLoading = true;
+        m_schedUseWeekdaysCheck->setChecked(true);
+        for (int d = 0; d < 7; ++d) {
+            m_schedDayBtns[d]->setEnabled(true);
+            m_schedDayBtns[d]->setChecked((mask & (1u << d)) != 0);
+        }
+        m_schedEditorLoading = false;
+        markSchedDirty();
+    };
+    connect(allDaysBtn, &QPushButton::clicked, this, [applyDayMask] { applyDayMask(0x7Fu); });
+    connect(workDaysBtn, &QPushButton::clicked, this, [applyDayMask] { applyDayMask(0x1Fu); });
+    connect(wkndDaysBtn, &QPushButton::clicked, this, [applyDayMask] { applyDayMask(0x60u); });
+
+    connect(m_scheduleTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int prevRow, int) {
+        if (row < 0 || row >= 10 || row == prevRow) return;
+        if (!m_schedEditorLoading) {
+            m_schedEditorDirty = false;
+            loadSlotIntoEditor(row);
+        }
+    });
+
+    connect(m_schedTimeline, &ScheduleTimelineWidget::slotSelected, this, [this](int idx) {
+        if (idx < 0 || idx >= 10) return;
+        if (idx != m_selectedSchedSlot) {
+            m_schedEditorDirty = false;
+            loadSlotIntoEditor(idx);
+        }
+    });
+
+    connect(m_schedTimeline, &ScheduleTimelineWidget::slotTimeDragged, this, [this](int idx, quint32 newSec) {
+        if (idx < 0 || idx >= 10) return;
+        if (idx != m_selectedSchedSlot) {
+            loadSlotIntoEditor(idx);
+        }
+        m_schedEditorLoading = true;
+        const int hh = static_cast<int>((newSec / 3600u) % 24u);
+        const int mm = static_cast<int>((newSec % 3600u) / 60u);
+        m_schedTimeEdit->setTime(QTime(hh, mm));
+        m_schedEditorLoading = false;
+        syncDraftFromEditor();
+        m_schedEditorDirty = true;
+        refreshSchedulePreview();
+        refreshTimelineWithDraft();
+    });
+
+    connect(m_schedWriteBtn, &QPushButton::clicked, this, [this] {
+        syncDraftFromEditor();
+        m_schedDraft.valid = true;
+        const quint32 targetOid = RctProtocol::scheduleOidForSlot(m_selectedSchedSlot);
+        const QString oldDisp = (m_selectedSchedSlot < m_schedSlots.size())
+            ? RctProtocol::formatScheduleSlot(m_schedSlots[m_selectedSchedSlot])
+            : QStringLiteral("Leer / Gelöscht");
+        const QByteArray payload = RctProtocol::encodeScheduleSlot(m_schedDraft);
+        emit requestWrite(targetOid, QVariant(payload), oldDisp, AccessRole::User);
+    });
+
+    connect(m_schedDeleteBtn, &QPushButton::clicked, this, [this] {
+        const quint32 targetOid = RctProtocol::scheduleOidForSlot(m_selectedSchedSlot);
+        const QString oldDisp = (m_selectedSchedSlot < m_schedSlots.size())
+            ? RctProtocol::formatScheduleSlot(m_schedSlots[m_selectedSchedSlot])
+            : QStringLiteral("Leer / Gelöscht");
+        emit requestWrite(targetOid, QVariant(QByteArray(24, '\0')), oldDisp, AccessRole::User);
+    });
+
+    refreshScheduleTable();
+    loadSlotIntoEditor(0);
     m_tabs->addTab(schedTab, themeIcon(QStringLiteral("view-calendar-list")), QStringLiteral("Zeitpläne (10 Slots)"));
+
+    // ------------------------------------------------------------------------
+    // Dirty-state tracking for User / Installer / Relay controls (prevents snap-back)
+    // ------------------------------------------------------------------------
+    auto trackWidget = [&](quint32 oid, QWidget* w) {
+        m_oidToWidget.insert(oid, w);
+    };
+    trackWidget(0xCE266F0Fu, m_socMinSpin);
+    trackWidget(0x97997C93u, m_socMaxSpin);
+    trackWidget(0x8EBF9574u, m_socMinIslandSpin);
+    trackWidget(0xF168B748u, m_socStrategyCombo);
+    trackWidget(0x29BDA75Fu, m_dispBrightSlider);
+    trackWidget(0xF247BB16u, m_dispContrastSpin);
+    trackWidget(0x67BF3003u, m_dispRotateCheck);
+    trackWidget(0x4BC0F974u, m_maxSolarSpin);
+    trackWidget(0xFE1AA500u, m_powerRedPctSpin);
+    trackWidget(0x36A9E9A6u, m_useExtPowerCheck);
+    trackWidget(0x93C0C2E2u, m_calibIntervalSpin);
+    trackWidget(0x672552DCu, m_calibDaysAdvanceSpin);
+    trackWidget(0xF393B7B0u, m_calibPowerSpin);
+    trackWidget(0xB53DA92Du, m_calibDischargePowerSpin);
+    trackWidget(0xB6623608u, m_nextCalibDateEdit);
+    trackWidget(0x5EE03C45u, m_relayModeCombo);
+    trackWidget(0xF42D4DD0u, m_relayEvalCombo);
+    trackWidget(0xBCC6F92Fu, m_relayOnWSpin);
+    trackWidget(0xE52B89FAu, m_relayOffWSpin);
+    trackWidget(0x7689BE6Au, m_relayOnDelaySpin);
+    trackWidget(0x2E0C6220u, m_relayOffDelaySpin);
+
+    auto markDirty = [this](QWidget* w) {
+        if (!m_populating && w) m_dirtyWidgets.insert(w);
+    };
+    connect(m_socMinSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_socMinSpin); });
+    connect(m_socMaxSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_socMaxSpin); });
+    connect(m_socMinIslandSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_socMinIslandSpin); });
+    connect(m_socStrategyCombo, &QComboBox::currentIndexChanged, this, [this, markDirty](int) { markDirty(m_socStrategyCombo); });
+    connect(m_dispBrightSlider, &QSlider::valueChanged, this, [this, markDirty](int) { markDirty(m_dispBrightSlider); });
+    connect(m_dispContrastSpin, &QSpinBox::valueChanged, this, [this, markDirty](int) { markDirty(m_dispContrastSpin); });
+    connect(m_dispRotateCheck, &QCheckBox::toggled, this, [this, markDirty](bool) { markDirty(m_dispRotateCheck); });
+    connect(m_maxSolarSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_maxSolarSpin); });
+    connect(m_powerRedPctSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_powerRedPctSpin); });
+    connect(m_useExtPowerCheck, &QCheckBox::toggled, this, [this, markDirty](bool) { markDirty(m_useExtPowerCheck); });
+    connect(m_calibIntervalSpin, &QSpinBox::valueChanged, this, [this, markDirty](int) { markDirty(m_calibIntervalSpin); });
+    connect(m_calibDaysAdvanceSpin, &QSpinBox::valueChanged, this, [this, markDirty](int) { markDirty(m_calibDaysAdvanceSpin); });
+    connect(m_calibPowerSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_calibPowerSpin); });
+    connect(m_calibDischargePowerSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_calibDischargePowerSpin); });
+    connect(m_nextCalibDateEdit, &QDateTimeEdit::dateTimeChanged, this, [this, markDirty](const QDateTime&) { markDirty(m_nextCalibDateEdit); });
+    connect(m_relayModeCombo, &QComboBox::currentIndexChanged, this, [this, markDirty](int) { markDirty(m_relayModeCombo); });
+    connect(m_relayEvalCombo, &QComboBox::currentIndexChanged, this, [this, markDirty](int) { markDirty(m_relayEvalCombo); });
+    connect(m_relayOnWSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_relayOnWSpin); });
+    connect(m_relayOffWSpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_relayOffWSpin); });
+    connect(m_relayOnDelaySpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_relayOnDelaySpin); });
+    connect(m_relayOffDelaySpin, &QDoubleSpinBox::valueChanged, this, [this, markDirty](double) { markDirty(m_relayOffDelaySpin); });
 
     root->addWidget(m_tabs);
     setActiveRole(AccessRole::User);
+}
+
+void SettingsPage::clearDirtyForOid(quint32 oid) {
+    if (QWidget* w = m_oidToWidget.value(oid, nullptr)) {
+        m_dirtyWidgets.remove(w);
+    }
+    if (RctProtocol::isScheduleOid(oid) && RctProtocol::scheduleSlotIndex(oid) == m_selectedSchedSlot) {
+        m_schedEditorDirty = false;
+        refreshSchedulePreview();
+    }
+}
+
+void SettingsPage::clearAllDirty() {
+    m_dirtyWidgets.clear();
+    m_schedEditorDirty = false;
+    refreshSchedulePreview();
+}
+
+void SettingsPage::updateScheduleParamControls(ScheduleMode mode, bool preserveValue) {
+    if (!m_schedParamSpin || !m_schedParamLabel) return;
+    switch (mode) {
+    case ScheduleMode::Charge:
+        m_schedParamLabel->setText(QStringLiteral("Ladeleistung:"));
+        m_schedParamSpin->setEnabled(true);
+        m_schedParamSpin->setRange(0.0, 10000.0);
+        m_schedParamSpin->setSingleStep(50.0);
+        m_schedParamSpin->setDecimals(1);
+        m_schedParamSpin->setSuffix(QStringLiteral(" W"));
+        if (!preserveValue && m_schedParamSpin->value() <= 1.0) m_schedParamSpin->setValue(1000.0);
+        break;
+    case ScheduleMode::Discharge:
+        m_schedParamLabel->setText(QStringLiteral("Entladeleistung:"));
+        m_schedParamSpin->setEnabled(true);
+        m_schedParamSpin->setRange(0.0, 10000.0);
+        m_schedParamSpin->setSingleStep(50.0);
+        m_schedParamSpin->setDecimals(1);
+        m_schedParamSpin->setSuffix(QStringLiteral(" W"));
+        if (!preserveValue && m_schedParamSpin->value() <= 1.0) m_schedParamSpin->setValue(1000.0);
+        break;
+    case ScheduleMode::SocTarget:
+        m_schedParamLabel->setText(QStringLiteral("Ziel-SOC:"));
+        m_schedParamSpin->setEnabled(true);
+        m_schedParamSpin->setRange(5.0, 100.0);
+        m_schedParamSpin->setSingleStep(5.0);
+        m_schedParamSpin->setDecimals(0);
+        m_schedParamSpin->setSuffix(QStringLiteral(" %"));
+        if (!preserveValue) m_schedParamSpin->setValue(80.0);
+        break;
+    case ScheduleMode::Internal:
+        m_schedParamLabel->setText(QStringLiteral("Parameter:"));
+        m_schedParamSpin->setEnabled(false);
+        m_schedParamSpin->setRange(0.0, 0.0);
+        m_schedParamSpin->setDecimals(0);
+        m_schedParamSpin->setSuffix(QStringLiteral("  (WR regelt intern)"));
+        m_schedParamSpin->setValue(0.0);
+        break;
+    }
+}
+
+void SettingsPage::loadSlotIntoEditor(int slotIdx) {
+    if (slotIdx < 0 || slotIdx >= 10) return;
+    m_selectedSchedSlot = slotIdx;
+    while (m_schedSlots.size() < 10) {
+        ScheduleSlot empty;
+        empty.index = m_schedSlots.size();
+        m_schedSlots.append(empty);
+    }
+
+    const ScheduleSlot s = m_schedSlots[slotIdx];
+    m_schedDraft = s;
+    m_schedDraft.index = slotIdx;
+
+    m_schedEditorLoading = true;
+    m_scheduleTable->blockSignals(true);
+    m_scheduleTable->selectRow(slotIdx);
+    m_scheduleTable->blockSignals(false);
+    m_schedTimeline->setSelectedSlot(slotIdx);
+
+    if (!s.valid) {
+        m_schedEnabledCheck->setChecked(true);
+        m_schedTimeEdit->setTime(QTime(0, 0));
+        m_schedModeCombo->setCurrentIndex(0);
+        updateScheduleParamControls(ScheduleMode::Charge, false);
+        m_schedParamSpin->setValue(1000.0);
+        m_schedUseWeekdaysCheck->setChecked(true);
+        for (int d = 0; d < 7; ++d) {
+            m_schedDayBtns[d]->setChecked(true);
+            m_schedDayBtns[d]->setEnabled(true);
+        }
+    } else {
+        m_schedEnabledCheck->setChecked(s.enabled);
+        const int hh = static_cast<int>((s.timeOfDaySec / 3600u) % 24u);
+        const int mm = static_cast<int>((s.timeOfDaySec % 3600u) / 60u);
+        m_schedTimeEdit->setTime(QTime(hh, mm));
+        const int mIdx = m_schedModeCombo->findData(static_cast<int>(s.mode));
+        if (mIdx >= 0) m_schedModeCombo->setCurrentIndex(mIdx);
+        updateScheduleParamControls(s.mode, true);
+        if (s.mode == ScheduleMode::SocTarget) {
+            m_schedParamSpin->setValue(std::round(s.paramValue * 100.0f));
+        } else if (s.mode == ScheduleMode::Internal) {
+            m_schedParamSpin->setValue(0.0);
+        } else {
+            m_schedParamSpin->setValue(s.paramValue);
+        }
+        m_schedUseWeekdaysCheck->setChecked(s.useWeekdays);
+        for (int d = 0; d < 7; ++d) {
+            m_schedDayBtns[d]->setEnabled(s.useWeekdays);
+            m_schedDayBtns[d]->setChecked((s.weekdayMask & (1u << d)) != 0);
+        }
+    }
+    m_schedEditorLoading = false;
+    refreshSchedulePreview();
+    refreshTimelineWithDraft();
+}
+
+void SettingsPage::syncDraftFromEditor() {
+    m_schedDraft.index = m_selectedSchedSlot;
+    m_schedDraft.valid = true;
+    m_schedDraft.enabled = m_schedEnabledCheck->isChecked();
+    const QTime t = m_schedTimeEdit->time();
+    m_schedDraft.timeOfDaySec = static_cast<quint32>(t.hour() * 3600 + t.minute() * 60);
+    m_schedDraft.mode = static_cast<ScheduleMode>(m_schedModeCombo->currentData().toInt());
+    if (m_schedDraft.mode == ScheduleMode::SocTarget) {
+        m_schedDraft.paramValue = static_cast<float>(m_schedParamSpin->value() / 100.0);
+    } else if (m_schedDraft.mode == ScheduleMode::Internal) {
+        m_schedDraft.paramValue = 0.0f;
+    } else {
+        m_schedDraft.paramValue = static_cast<float>(m_schedParamSpin->value());
+    }
+    m_schedDraft.useWeekdays = m_schedUseWeekdaysCheck->isChecked();
+    quint8 mask = 0;
+    for (int d = 0; d < 7; ++d) {
+        if (m_schedDayBtns[d]->isChecked()) mask |= static_cast<quint8>(1u << d);
+    }
+    m_schedDraft.weekdayMask = mask;
+}
+
+void SettingsPage::refreshScheduleTable() {
+    if (!m_scheduleTable) return;
+    while (m_schedSlots.size() < 10) {
+        ScheduleSlot empty;
+        empty.index = m_schedSlots.size();
+        m_schedSlots.append(empty);
+    }
+    const QColor muted = palette().color(QPalette::PlaceholderText).isValid()
+        ? palette().color(QPalette::PlaceholderText)
+        : palette().color(QPalette::Mid);
+
+    for (int i = 0; i < 10; ++i) {
+        const auto& s = m_schedSlots[i];
+        auto setCell = [&](int col, const QString& txt, bool dim = false) {
+            auto* item = new QTableWidgetItem(txt);
+            if (dim) item->setForeground(muted);
+            m_scheduleTable->setItem(i, col, item);
+        };
+        setCell(0, QStringLiteral("#%1").arg(i), !s.valid);
+        if (!s.valid) {
+            setCell(1, QStringLiteral("—"), true);
+            setCell(2, QStringLiteral("frei"), true);
+            setCell(3, QStringLiteral("—"), true);
+            setCell(4, QStringLiteral("—"), true);
+        } else {
+            const quint32 hh = (s.timeOfDaySec / 3600u) % 24u;
+            const quint32 mm = (s.timeOfDaySec % 3600u) / 60u;
+            QString valStr = QStringLiteral("—");
+            if (s.mode == ScheduleMode::Charge || s.mode == ScheduleMode::Discharge) {
+                valStr = QStringLiteral("%1 W").arg(s.paramValue, 0, 'f', 0);
+            } else if (s.mode == ScheduleMode::SocTarget) {
+                valStr = QStringLiteral("%1 %").arg(s.paramValue * 100.0f, 0, 'f', 0);
+            }
+            const QString modeStr = s.enabled
+                ? RctProtocol::scheduleModeLabel(s.mode)
+                : QStringLiteral("%1 (aus)").arg(RctProtocol::scheduleModeLabel(s.mode));
+            setCell(1, QStringLiteral("%1:%2").arg(hh, 2, 10, QLatin1Char('0')).arg(mm, 2, 10, QLatin1Char('0')), !s.enabled);
+            setCell(2, modeStr, !s.enabled);
+            setCell(3, valStr, !s.enabled);
+            setCell(4, RctProtocol::formatWeekdayMask(s.weekdayMask, s.useWeekdays), !s.enabled);
+        }
+    }
+    m_scheduleTable->blockSignals(true);
+    m_scheduleTable->selectRow(m_selectedSchedSlot);
+    m_scheduleTable->blockSignals(false);
+}
+
+void SettingsPage::refreshSchedulePreview() {
+    if (!m_schedEditorTitle || !m_schedPreviewLbl) return;
+    const quint32 slotOid = RctProtocol::scheduleOidForSlot(m_selectedSchedSlot);
+    m_schedEditorTitle->setText(QStringLiteral("<b>Slot #%1</b> (<code>0x%2</code>)%3")
+        .arg(m_selectedSchedSlot)
+        .arg(slotOid, 8, 16, QLatin1Char('0')).toUpper()
+        .arg(m_schedEditorDirty ? QStringLiteral(" · <i>ungespeicherte Änderung</i>") : QString()));
+
+    if (!m_schedDraft.valid && !m_schedEditorDirty) {
+        m_schedPreviewLbl->setText(QStringLiteral("Slot ist aktuell leer. Bearbeite die Felder oben und klicke auf „In WR schreiben“."));
+    } else {
+        const QByteArray bytes = RctProtocol::encodeScheduleSlot(m_schedDraft);
+        const QString hexShort = QString::fromLatin1(bytes.left(12).toHex(' '));
+        m_schedPreviewLbl->setText(QStringLiteral("Vorschau: %1\nWire (Bytes 0–11): %2")
+            .arg(RctProtocol::formatScheduleSlot(m_schedDraft), hexShort));
+    }
+}
+
+void SettingsPage::refreshTimelineWithDraft() {
+    if (!m_schedTimeline) return;
+    QVector<ScheduleSlot> display = m_schedSlots;
+    while (display.size() < 10) {
+        ScheduleSlot empty;
+        empty.index = display.size();
+        display.append(empty);
+    }
+    if (m_schedEditorDirty && m_selectedSchedSlot >= 0 && m_selectedSchedSlot < display.size()) {
+        display[m_selectedSchedSlot] = m_schedDraft;
+    }
+    m_schedTimeline->setSlots(display);
+    m_schedTimeline->setSelectedSlot(m_selectedSchedSlot);
 }
 
 void SettingsPage::setActiveRole(AccessRole role) {
@@ -504,47 +998,91 @@ void SettingsPage::updateSnapshot(const TelemetrySnapshot& s) {
     if (m_populating) return;
     m_populating = true;
 
-    // Only overwrite spinboxes if they don't currently have keyboard focus
-    if (!m_socMinSpin->hasFocus()) m_socMinSpin->setValue(std::round(s.batterySocMinPct));
-    if (!m_socMaxSpin->hasFocus()) m_socMaxSpin->setValue(std::round(s.batterySocMaxPct));
-    if (!m_socMinIslandSpin->hasFocus()) m_socMinIslandSpin->setValue(std::round(s.batterySocMinIslandPct));
-    if (!m_socStrategyCombo->hasFocus()) {
-        int idx = m_socStrategyCombo->findData(s.socStrategyCode);
-        if (idx >= 0) m_socStrategyCombo->setCurrentIndex(idx);
-    }
-    if (!m_dispBrightSlider->hasFocus()) m_dispBrightSlider->setValue(s.displayBrightness);
-    if (!m_dispContrastSpin->hasFocus()) m_dispContrastSpin->setValue(s.displayContrast);
-    if (!m_dispRotateCheck->hasFocus()) m_dispRotateCheck->setChecked(s.displayRotated);
+    // Only overwrite widgets if they don't currently have focus and aren't locally dirty;
+    // if an incoming WR value already matches a dirty widget, clear its dirty flag.
+    auto syncDouble = [&](QDoubleSpinBox* w, double val, double tol = 0.05) {
+        if (!w) return;
+        if (m_dirtyWidgets.contains(w) && std::abs(w->value() - val) <= tol) m_dirtyWidgets.remove(w);
+        if (!w->hasFocus() && !m_dirtyWidgets.contains(w)) w->setValue(val);
+    };
+    auto syncInt = [&](QSpinBox* w, int val) {
+        if (!w) return;
+        if (m_dirtyWidgets.contains(w) && w->value() == val) m_dirtyWidgets.remove(w);
+        if (!w->hasFocus() && !m_dirtyWidgets.contains(w)) w->setValue(val);
+    };
+    auto syncSlider = [&](QSlider* w, int val) {
+        if (!w) return;
+        if (m_dirtyWidgets.contains(w) && w->value() == val) m_dirtyWidgets.remove(w);
+        if (!w->hasFocus() && !m_dirtyWidgets.contains(w)) w->setValue(val);
+    };
+    auto syncCheck = [&](QCheckBox* w, bool val) {
+        if (!w) return;
+        if (m_dirtyWidgets.contains(w) && w->isChecked() == val) m_dirtyWidgets.remove(w);
+        if (!w->hasFocus() && !m_dirtyWidgets.contains(w)) w->setChecked(val);
+    };
+    auto syncCombo = [&](QComboBox* w, int dataVal) {
+        if (!w) return;
+        if (m_dirtyWidgets.contains(w) && w->currentData().toInt() == dataVal) m_dirtyWidgets.remove(w);
+        if (!w->hasFocus() && !m_dirtyWidgets.contains(w)) {
+            int idx = w->findData(dataVal);
+            if (idx >= 0) w->setCurrentIndex(idx);
+        }
+    };
 
-    if (!m_maxSolarSpin->hasFocus()) m_maxSolarSpin->setValue(s.maxSolarWp);
-    if (!m_powerRedPctSpin->hasFocus()) m_powerRedPctSpin->setValue(s.powerReductionRatio * 100.0);
-    if (!m_useExtPowerCheck->hasFocus()) m_useExtPowerCheck->setChecked(s.useGridPowerEnable);
-    if (!m_calibIntervalSpin->hasFocus()) m_calibIntervalSpin->setValue(s.batteryCalibIntervalDays);
-    if (!m_calibDaysAdvanceSpin->hasFocus()) m_calibDaysAdvanceSpin->setValue(s.batteryCalibDaysInAdvance);
-    if (!m_calibPowerSpin->hasFocus()) m_calibPowerSpin->setValue(s.batteryCalibChargeW);
-    if (!m_calibDischargePowerSpin->hasFocus()) m_calibDischargePowerSpin->setValue(s.batteryCalibDischargeW);
-    if (s.batteryNextCalibEpoch > 0 && !m_nextCalibDateEdit->hasFocus()) {
-        m_nextCalibDateEdit->setDateTime(QDateTime::fromSecsSinceEpoch(s.batteryNextCalibEpoch));
+    syncDouble(m_socMinSpin, std::round(s.batterySocMinPct));
+    syncDouble(m_socMaxSpin, std::round(s.batterySocMaxPct));
+    syncDouble(m_socMinIslandSpin, std::round(s.batterySocMinIslandPct));
+    syncCombo(m_socStrategyCombo, s.socStrategyCode);
+    syncSlider(m_dispBrightSlider, s.displayBrightness);
+    syncInt(m_dispContrastSpin, s.displayContrast);
+    syncCheck(m_dispRotateCheck, s.displayRotated);
+
+    syncDouble(m_maxSolarSpin, s.maxSolarWp, 1.0);
+    syncDouble(m_powerRedPctSpin, s.powerReductionRatio * 100.0, 0.2);
+    syncCheck(m_useExtPowerCheck, s.useGridPowerEnable);
+    syncInt(m_calibIntervalSpin, s.batteryCalibIntervalDays);
+    syncInt(m_calibDaysAdvanceSpin, s.batteryCalibDaysInAdvance);
+    syncDouble(m_calibPowerSpin, s.batteryCalibChargeW, 1.0);
+    syncDouble(m_calibDischargePowerSpin, s.batteryCalibDischargeW, 1.0);
+    if (s.batteryNextCalibEpoch > 0 && m_nextCalibDateEdit) {
+        const QDateTime incomingDt = QDateTime::fromSecsSinceEpoch(s.batteryNextCalibEpoch);
+        if (m_dirtyWidgets.contains(m_nextCalibDateEdit) &&
+            std::abs(m_nextCalibDateEdit->dateTime().toSecsSinceEpoch() - incomingDt.toSecsSinceEpoch()) <= 60) {
+            m_dirtyWidgets.remove(m_nextCalibDateEdit);
+        }
+        if (!m_nextCalibDateEdit->hasFocus() && !m_dirtyWidgets.contains(m_nextCalibDateEdit)) {
+            m_nextCalibDateEdit->setDateTime(incomingDt);
+        }
     }
 
-    if (m_relayModeCombo && !m_relayModeCombo->hasFocus()) {
-        int idx = m_relayModeCombo->findData(s.relay.mode);
-        if (idx >= 0) m_relayModeCombo->setCurrentIndex(idx);
-    }
-    if (m_relayEvalCombo && !m_relayEvalCombo->hasFocus()) {
-        int idx = m_relayEvalCombo->findData(s.relay.evalValue);
-        if (idx >= 0) m_relayEvalCombo->setCurrentIndex(idx);
-    }
-    if (m_relayOnWSpin && !m_relayOnWSpin->hasFocus()) m_relayOnWSpin->setValue(s.relay.onThresholdW);
-    if (m_relayOffWSpin && !m_relayOffWSpin->hasFocus()) m_relayOffWSpin->setValue(s.relay.offThresholdW);
-    if (m_relayOnDelaySpin && !m_relayOnDelaySpin->hasFocus()) m_relayOnDelaySpin->setValue(s.relay.onDelayS);
-    if (m_relayOffDelaySpin && !m_relayOffDelaySpin->hasFocus()) m_relayOffDelaySpin->setValue(s.relay.offDelayS);
+    syncCombo(m_relayModeCombo, s.relay.mode);
+    syncCombo(m_relayEvalCombo, s.relay.evalValue);
+    syncDouble(m_relayOnWSpin, s.relay.onThresholdW, 1.0);
+    syncDouble(m_relayOffWSpin, s.relay.offThresholdW, 1.0);
+    syncDouble(m_relayOnDelaySpin, s.relay.onDelayS, 1.0);
+    syncDouble(m_relayOffDelaySpin, s.relay.offDelayS, 1.0);
 
-    if (m_scheduleTable) {
-        for (int i = 0; i < 10 && i < s.scheduleSlots.size(); ++i) {
-            if (auto* item = m_scheduleTable->item(i, 2)) {
-                item->setText(s.scheduleSlots[i]);
-            }
+    // Schedule strategy banner & slots
+    if (m_schedStrategyLbl && m_schedStrategyToggleBtn) {
+        const bool isSched = (s.socStrategyCode == 5);
+        m_schedStrategyLbl->setText(isSched
+            ? QStringLiteral("<b style='color:#10b981'>● SOC-Strategie: Zeitplan (5) aktiv</b>")
+            : QStringLiteral("<b style='color:#f59e0b'>● SOC-Strategie: %1</b> (Zeitplan nicht aktiv)").arg(s.socStrategyLabel.toHtmlEscaped()));
+        m_schedStrategyToggleBtn->setText(isSched ? QStringLiteral("Auf Intern (4) zurück") : QStringLiteral("Zeitplan aktivieren"));
+    }
+
+    if (!s.scheduleSlots.isEmpty()) {
+        m_schedSlots = s.scheduleSlots;
+        while (m_schedSlots.size() < 10) {
+            ScheduleSlot empty;
+            empty.index = m_schedSlots.size();
+            m_schedSlots.append(empty);
+        }
+        refreshScheduleTable();
+        if (!m_schedEditorDirty) {
+            loadSlotIntoEditor(m_selectedSchedSlot);
+        } else {
+            refreshTimelineWithDraft();
         }
     }
 

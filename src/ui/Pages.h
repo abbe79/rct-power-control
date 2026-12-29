@@ -14,10 +14,12 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSet>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTimeEdit>
 #include <QWidget>
 
 namespace rct {
@@ -136,6 +138,8 @@ public:
     explicit SettingsPage(QWidget* parent = nullptr);
     void updateSnapshot(const TelemetrySnapshot& s);
     void setActiveRole(AccessRole role);
+    void clearDirtyForOid(quint32 oid);
+    void clearAllDirty();
 
 signals:
     void requestWrite(quint32 oid, const QVariant& newValue, const QString& currentDisplay, AccessRole requiredRole);
@@ -182,7 +186,37 @@ private:
     QDoubleSpinBox* m_relayOffDelaySpin = nullptr;
 
     // Schedule editor widgets (power_mng.schedule[0..9])
+    void loadSlotIntoEditor(int slotIdx);
+    void syncDraftFromEditor();
+    void refreshScheduleTable();
+    void refreshSchedulePreview();
+    void refreshTimelineWithDraft();
+    void updateScheduleParamControls(ScheduleMode mode, bool preserveValue);
+
+    QLabel* m_schedStrategyLbl = nullptr;
+    QPushButton* m_schedStrategyToggleBtn = nullptr;
+    ScheduleTimelineWidget* m_schedTimeline = nullptr;
     QTableWidget* m_scheduleTable = nullptr;
+    QLabel* m_schedEditorTitle = nullptr;
+    QCheckBox* m_schedEnabledCheck = nullptr;
+    QTimeEdit* m_schedTimeEdit = nullptr;
+    QComboBox* m_schedModeCombo = nullptr;
+    QLabel* m_schedParamLabel = nullptr;
+    QDoubleSpinBox* m_schedParamSpin = nullptr;
+    QCheckBox* m_schedUseWeekdaysCheck = nullptr;
+    QPushButton* m_schedDayBtns[7]{};
+    QLabel* m_schedPreviewLbl = nullptr;
+    QPushButton* m_schedWriteBtn = nullptr;
+    QPushButton* m_schedDeleteBtn = nullptr;
+
+    QVector<ScheduleSlot> m_schedSlots;
+    ScheduleSlot m_schedDraft;
+    int m_selectedSchedSlot = 0;
+    bool m_schedEditorDirty = false;
+    bool m_schedEditorLoading = false;
+
+    QSet<QWidget*> m_dirtyWidgets;
+    QHash<quint32, QWidget*> m_oidToWidget;
 
     // Heiphoss widgets
     QWidget* m_heiphossContainer = nullptr;

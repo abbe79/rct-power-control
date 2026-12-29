@@ -69,6 +69,16 @@ public:
     // Encode user value into big-endian RCT wire payload
     static std::optional<QByteArray> encodeValue(RctDataType type, const QVariant& value);
 
+    // Binary 24-byte schedule slot helpers (power_mng.schedule[0..9])
+    static bool isScheduleOid(quint32 oid);
+    static int scheduleSlotIndex(quint32 oid);
+    static quint32 scheduleOidForSlot(int index);
+    static ScheduleSlot decodeScheduleSlot(int index, const QByteArray& raw);
+    static QByteArray encodeScheduleSlot(const ScheduleSlot& slot);
+    static QString scheduleModeLabel(ScheduleMode mode);
+    static QString formatWeekdayMask(quint8 mask, bool useWeekdays);
+    static QString formatScheduleSlot(const ScheduleSlot& slot);
+
     // Decode wire payload into QVariant + formatted text
     static QVariant decodeScalar(RctDataType type, const QByteArray& payload, bool* ok = nullptr);
     static QString formatValue(const RctOidInfo& info, const QVariant& value);

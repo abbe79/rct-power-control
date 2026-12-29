@@ -84,7 +84,11 @@ bool SnapshotManager::saveSnapshot(const ConfigSnapshot& snap, QString* savedPat
         QJsonObject eo;
         eo[QStringLiteral("oid")] = QStringLiteral("0x%1").arg(e.oid, 8, 16, QLatin1Char('0')).toUpper();
         eo[QStringLiteral("name")] = e.name;
-        eo[QStringLiteral("value")] = QJsonValue::fromVariant(e.value);
+        if (e.value.metaType().id() == QMetaType::QByteArray) {
+            eo[QStringLiteral("value")] = QStringLiteral("hex:") + QString::fromLatin1(e.value.toByteArray().toHex());
+        } else {
+            eo[QStringLiteral("value")] = QJsonValue::fromVariant(e.value);
+        }
         eo[QStringLiteral("display")] = e.displayText;
         arr.append(eo);
     }
@@ -135,7 +139,12 @@ std::optional<ConfigSnapshot> SnapshotManager::loadSnapshot(const QString& fileP
         e.oid = eo.value(QStringLiteral("oid")).toString().toUInt(&ok, 16);
         if (!ok) continue;
         e.name = eo.value(QStringLiteral("name")).toString();
-        e.value = eo.value(QStringLiteral("value")).toVariant();
+        const QJsonValue jv = eo.value(QStringLiteral("value"));
+        if (jv.isString() && jv.toString().startsWith(QStringLiteral("hex:"))) {
+            e.value = QByteArray::fromHex(jv.toString().mid(4).toLatin1());
+        } else {
+            e.value = jv.toVariant();
+        }
         e.displayText = eo.value(QStringLiteral("display")).toString();
         s.entries.append(e);
     }
@@ -241,7 +250,7 @@ ConfigSnapshot SnapshotManager::fromTelemetrySnapshot(const TelemetrySnapshot& s
         0x9A33F9B7u, 0x40B07CA4u, 0xF52C0B50u, 0x47A1DACAu, 0x7AF0AD03u
     };
     for (int i = 0; i < 10 && i < s.scheduleSlots.size(); ++i) {
-        add(kSched[i], s.scheduleSlots[i]);
+        add(kSched[i], RctProtocol::encodeScheduleSlot(s.scheduleSlots[i]));
     }
     add(0xB7C85C51u, s.netPrivacy.useEthernet);
     add(0xD5790CE1u, s.netPrivacy.useWifi);
