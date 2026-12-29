@@ -78,12 +78,16 @@ public:
     static QVector<double> decodeBatteryModuleResistance(const QByteArray& payload);
     static QVector<TimeseriesPoint> decodeTimeseries(const QByteArray& payload);
     static QVector<EventLogEntry> decodeEventTable(const QByteArray& payload);
+    // Adds a page of older entries (newest first) and drops the ones already present.
+    static QVector<EventLogEntry> mergeEventLog(const QVector<EventLogEntry>& entries, const QVector<EventLogEntry>& older);
 
     // Human-readable helpers
     static bool isIslandOperation(int islandFlag); // prim_sm.island_flag
     static QString inverterStateLabel(int code);
     static QString batteryStatusLabel(int bitfield);
     static QString socStrategyLabel(int code);
+    static QString eventTypeLabel(quint32 entryType);
+    static QString eventElement2Label(const EventLogEntry& e);
     static QVector<FaultItem> decodeFaults(quint32 f0, quint32 f1, quint32 f2, quint32 f3);
 };
 

@@ -121,6 +121,41 @@ private slots:
         QVERIFY(RctProtocol::isIslandOperation(3));
     }
 
+    void testEventLogDecodingAndLabels() {
+        // Response: requested time, then 5 big-endian words per entry
+        const QVector<quint32> words = {
+            0x6A60F400u,
+            100u, 0x6A60F377u, 0x6A60F38Du, 0x441F4D40u, 0u, // fault, end entry
+            100u, 0x6A60F377u, 0u, 0x441F4D40u, 0u,          // same fault, start entry
+            115u, 0x6B286227u, 0xCE266F0Fu, 0x3D8F5C29u, 0x3F7851ECu,
+        };
+        QByteArray payload;
+        for (quint32 w : words) {
+            const quint32 be = qToBigEndian(w);
+            payload.append(reinterpret_cast<const char*>(&be), 4);
+        }
+        const auto entries = RctProtocol::decodeEventTable(payload);
+        QCOMPARE(entries.size(), 3);
+
+        QCOMPARE(RctProtocol::eventTypeLabel(entries[0].entryType), QStringLiteral("#115 Parameter changed"));
+        QCOMPARE(RctProtocol::eventElement2Label(entries[0]), QStringLiteral("power_mng.soc_min (0xce266f0f)"));
+        QCOMPARE(RctProtocol::eventTypeLabel(entries[1].entryType), QStringLiteral("#100 Battery overvoltage"));
+        QCOMPARE(RctProtocol::eventElement2Label(entries[1]), QStringLiteral("Ende: 22.07.2026 16:45:01"));
+        QCOMPARE(RctProtocol::eventElement2Label(entries[2]), QStringLiteral("Beginn"));
+        QCOMPARE(RctProtocol::eventTypeLabel(9999u), QStringLiteral("#9999"));
+    }
+
+    void testEventLogMerge() {
+        const EventLogEntry newest{118, 3000, 0, 0, 0};
+        const EventLogEntry end{100, 2000, 2010, 7, 0};
+        const EventLogEntry start{100, 2000, 0, 7, 0};
+        const EventLogEntry oldest{119, 1000, 0, 0, 0};
+        // The next page starts at the oldest known timestamp and repeats the entry already present
+        const auto merged = RctProtocol::mergeEventLog({newest, end}, {end, start, oldest});
+        QCOMPARE(merged, (QVector<EventLogEntry>{newest, end, start, oldest}));
+        QCOMPARE(RctProtocol::mergeEventLog(merged, {oldest}), merged);
+    }
+
     void testAwattarAndTibberParsingAndAutomation() {
         const qint64 nowSec = 1766754000LL;
         const QByteArray awattarJson = QStringLiteral(
