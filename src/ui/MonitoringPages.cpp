@@ -1,5 +1,6 @@
 #include "Pages.h"
 #include "../rct/RctRegistryData.h"
+#include "../rct/RctProtocol.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -445,18 +446,32 @@ HistoryPage::HistoryPage(QWidget* parent) : QWidget(parent) {
     auto* loadEvBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
                                       QStringLiteral("Ereignis- & Fehlerhistorie laden"), evTab);
     m_eventStatus = new QLabel(QStringLiteral("Liest logger.error_log_time_stamp direkt aus dem Wechselrichter."), evTab);
-    connect(loadEvBtn, &QPushButton::clicked, this, [this] {
+    m_loadEventsBtn = loadEvBtn;
+    m_olderEventsBtn = new QPushButton(QStringLiteral("Ältere laden"), evTab);
+    m_olderEventsBtn->setEnabled(false);
+    connect(m_loadEventsBtn, &QPushButton::clicked, this, [this] {
+        m_loadingOlderEvents = false;
+        setEventLogLoading(true);
         m_eventStatus->setText(QStringLiteral("Lade Ereignis-Log…"));
         const QDateTime nowLocal = QDateTime::currentDateTime();
         emit requestFetchEventLog(nowLocal.toSecsSinceEpoch() + nowLocal.offsetFromUtc() + 3600);
     });
-    evCtrl->addWidget(loadEvBtn);
+    connect(m_olderEventsBtn, &QPushButton::clicked, this, [this] {
+        if (m_events.isEmpty()) return;
+        m_loadingOlderEvents = true;
+        setEventLogLoading(true);
+        m_eventStatus->setText(QStringLiteral("Lade ältere Einträge…"));
+        // Not minus 1: that would skip further entries of the same second. mergeEventLog() drops the duplicates.
+        emit requestFetchEventLog(m_events.last().timestampSec);
+    });
+    evCtrl->addWidget(m_loadEventsBtn);
+    evCtrl->addWidget(m_olderEventsBtn);
     evCtrl->addWidget(m_eventStatus, 1);
     evLay->addLayout(evCtrl);
 
     m_eventTable = new QTableWidget(0, 5, evTab);
     m_eventTable->setHorizontalHeaderLabels({
-        QStringLiteral("Zeitpunkt"), QStringLiteral("Typ"), QStringLiteral("Element 2 / OID"),
+        QStringLiteral("Zeitpunkt"), QStringLiteral("Typ"), QStringLiteral("OID / Beginn / Ende"),
         QStringLiteral("Element 3"), QStringLiteral("Element 4")
     });
     m_eventTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -487,8 +502,14 @@ void HistoryPage::onTimeseriesLoaded(quint32, const QVector<TimeseriesPoint>& pt
     }
 }
 
+void HistoryPage::setEventLogLoading(bool loading) {
+    m_loadEventsBtn->setEnabled(!loading);
+    m_olderEventsBtn->setEnabled(!loading && !m_events.isEmpty());
+}
+
 void HistoryPage::onEventLogLoaded(const QVector<EventLogEntry>& entries, const QString& err) {
     if (!err.isEmpty()) {
+        setEventLogLoading(false);
         m_eventStatus->setText(QStringLiteral("Fehler: %1").arg(err));
         return;
     }
@@ -506,21 +527,30 @@ void HistoryPage::onEventLogLoaded(const QVector<EventLogEntry>& entries, const 
         return QStringLiteral("0x%1 (%2)").arg(raw, 8, 16, QLatin1Char('0')).arg(raw);
     };
 
-    m_eventStatus->setText(QStringLiteral("%1 Ereigniseinträge geladen.").arg(entries.size()));
-    m_eventTable->setRowCount(entries.size());
-    for (int i = 0; i < entries.size(); ++i) {
-        const auto& e = entries[i];
+    if (m_loadingOlderEvents && entries.isEmpty()) {
+        // A complete answer repeats at least the entry whose timestamp was asked for
+        setEventLogLoading(false);
+        m_eventStatus->setText(QStringLiteral("Fehler: Unvollständige Antwort, bitte erneut versuchen."));
+        return;
+    }
+    const qsizetype before = m_loadingOlderEvents ? m_events.size() : 0;
+    m_events = m_loadingOlderEvents ? RctProtocol::mergeEventLog(m_events, entries) : entries;
+    setEventLogLoading(false);
+    if (m_loadingOlderEvents && m_events.size() == before) {
+        m_olderEventsBtn->setEnabled(false);
+        m_eventStatus->setText(QStringLiteral("%1 Ereigniseinträge geladen, keine älteren vorhanden.").arg(m_events.size()));
+        return;
+    }
+    m_eventStatus->setText(QStringLiteral("%1 Ereigniseinträge geladen.").arg(m_events.size()));
+    m_eventTable->setRowCount(m_events.size());
+    for (int i = 0; i < m_events.size(); ++i) {
+        const auto& e = m_events[i];
         const QString ts = QDateTime::fromSecsSinceEpoch(e.timestampSec, QTimeZone(0)).toString(QStringLiteral("dd.MM.yyyy HH:mm:ss"));
-        const QString typeStr = (e.entryType >= 32 && e.entryType < 127)
-            ? QStringLiteral("'%1' (0x%2)").arg(QChar(static_cast<char>(e.entryType))).arg(e.entryType, 2, 16, QLatin1Char('0'))
-            : QStringLiteral("0x%1").arg(e.entryType, 8, 16, QLatin1Char('0'));
-        const RctOidInfo* oid2 = findOidById(e.elem2);
-        const QString e2 = oid2 ? QStringLiteral("%1 (0x%2)").arg(oid2->name).arg(e.elem2, 8, 16, QLatin1Char('0'))
-                                : QStringLiteral("0x%1 (%2)").arg(e.elem2, 8, 16, QLatin1Char('0')).arg(e.elem2);
-        const bool isParamChange = (e.entryType == 0x73u);
+        const bool isParamChange = (e.entryType == EventLogEntry::kParameterChanged);
+        const RctOidInfo* oid2 = isParamChange ? findOidById(e.elem2) : nullptr;
         m_eventTable->setItem(i, 0, new QTableWidgetItem(ts));
-        m_eventTable->setItem(i, 1, new QTableWidgetItem(typeStr));
-        m_eventTable->setItem(i, 2, new QTableWidgetItem(e2));
+        m_eventTable->setItem(i, 1, new QTableWidgetItem(RctProtocol::eventTypeLabel(e.entryType)));
+        m_eventTable->setItem(i, 2, new QTableWidgetItem(RctProtocol::eventElement2Label(e)));
         m_eventTable->setItem(i, 3, new QTableWidgetItem(formatEventVal(e.elem3, oid2, isParamChange)));
         m_eventTable->setItem(i, 4, new QTableWidgetItem(formatEventVal(e.elem4, oid2, isParamChange)));
     }

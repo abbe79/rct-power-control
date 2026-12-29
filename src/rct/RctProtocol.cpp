@@ -1,7 +1,9 @@
 #include "RctProtocol.h"
 #include "RctRegistryData.h"
 
+#include <QDateTime>
 #include <QSet>
+#include <QTimeZone>
 #include <QtEndian>
 #include <cstring>
 
@@ -452,10 +454,47 @@ QVector<EventLogEntry> RctProtocol::decodeEventTable(const QByteArray& payload) 
             entries.append(e);
         }
     }
-    std::sort(entries.begin(), entries.end(), [](const EventLogEntry& a, const EventLogEntry& b) {
+    // stable: the start and the end entry of a fault share one timestamp
+    std::stable_sort(entries.begin(), entries.end(), [](const EventLogEntry& a, const EventLogEntry& b) {
         return a.timestampSec > b.timestampSec;
     });
     return entries;
+}
+
+QVector<EventLogEntry> RctProtocol::mergeEventLog(const QVector<EventLogEntry>& entries, const QVector<EventLogEntry>& older) {
+    QVector<EventLogEntry> merged = entries;
+    for (const auto& e : older) {
+        if (!entries.contains(e)) merged.append(e);
+    }
+    std::stable_sort(merged.begin(), merged.end(), [](const EventLogEntry& a, const EventLogEntry& b) {
+        return a.timestampSec > b.timestampSec;
+    });
+    return merged;
+}
+
+bool RctProtocol::isIslandOperation(int islandFlag) {
+    return (islandFlag & 1) != 0;
+}
+
+QString RctProtocol::eventTypeLabel(quint32 entryType) {
+    const QString desc = faultDescriptions().value(static_cast<int>(entryType));
+    return desc.isEmpty() ? QStringLiteral("#%1").arg(entryType)
+                          : QStringLiteral("#%1 %2").arg(QString::number(entryType), desc);
+}
+
+QString RctProtocol::eventElement2Label(const EventLogEntry& e) {
+    const QString raw = QStringLiteral("0x%1").arg(e.elem2, 8, 16, QLatin1Char('0'));
+    if (e.entryType == EventLogEntry::kParameterChanged) {
+        const RctOidInfo* info = findOidById(e.elem2);
+        return info ? QStringLiteral("%1 (%2)").arg(info->name, raw) : QStringLiteral("%1 (%2)").arg(raw).arg(e.elem2);
+    }
+    if (e.elem2 == 0) return QStringLiteral("Beginn");
+    if (static_cast<qint64>(e.elem2) >= e.timestampSec) {
+        // Local time stored as if it were UTC, like the timestamp of the entry
+        return QStringLiteral("Ende: %1").arg(
+            QDateTime::fromSecsSinceEpoch(e.elem2, QTimeZone(0)).toString(QStringLiteral("dd.MM.yyyy HH:mm:ss")));
+    }
+    return QStringLiteral("%1 (%2)").arg(raw).arg(e.elem2);
 }
 
 QString RctProtocol::inverterStateLabel(int code) {

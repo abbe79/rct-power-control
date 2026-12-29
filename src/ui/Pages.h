@@ -99,8 +99,14 @@ private:
     QString m_lastTitle;
     QString m_lastUnit;
 
+    void setEventLogLoading(bool loading);
+
     QTableWidget* m_eventTable = nullptr;
     QLabel* m_eventStatus = nullptr;
+    QPushButton* m_loadEventsBtn = nullptr;
+    QPushButton* m_olderEventsBtn = nullptr;
+    QVector<EventLogEntry> m_events;
+    bool m_loadingOlderEvents = false;
 };
 
 // 4. Grid, 3-Phase, Thermal, Insulation & 128-Bit Faults Page

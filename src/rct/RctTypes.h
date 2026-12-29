@@ -114,11 +114,15 @@ struct TimeseriesPoint {
 };
 
 struct EventLogEntry {
-    quint32 entryType = 0;
+    static constexpr quint32 kParameterChanged = 115;
+
+    quint32 entryType = 0; // fault number, see faultDescriptions()
     qint64 timestampSec = 0;
-    quint32 elem2 = 0;
+    quint32 elem2 = 0; // parameter change: OID, fault: 0 for the start entry or the end time
     quint32 elem3 = 0;
     quint32 elem4 = 0;
+
+    bool operator==(const EventLogEntry&) const = default;
 };
 
 struct FaultItem {

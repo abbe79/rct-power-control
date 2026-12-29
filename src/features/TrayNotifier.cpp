@@ -146,7 +146,7 @@ void TrayNotifier::onTelemetry(const TelemetrySnapshot& s) {
 
         if (m_settings.notifyGridLoss && m_prevIsGrid && !s.isGrid) {
             notify(QStringLiteral("RCT Netzausfall / Inselbetrieb"),
-                   QStringLiteral("Der Wechselrichter meldet keinen Netzbezug (is_grid = false)."),
+                   QStringLiteral("Der Wechselrichter meldet Inselbetrieb (prim_sm.island_flag, Bit 0)."),
                    QSystemTrayIcon::Critical);
         } else if (m_settings.notifyGridLoss && !m_prevIsGrid && s.isGrid) {
             notify(QStringLiteral("RCT Netz wiederhergestellt"),

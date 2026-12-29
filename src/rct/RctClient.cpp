@@ -24,7 +24,7 @@ constexpr quint32 kDeviceClock = 0xD166D94Du;
 constexpr quint32 kPrimState = 0x5F33284Eu;
 constexpr quint32 kSocStrategy = 0xF168B748u;
 constexpr quint32 kUseGridPower = 0x36A9E9A6u;
-constexpr quint32 kIsGrid = 0x97E203F9u;
+constexpr quint32 kIslandFlag = 0x3623D82Au;
 constexpr quint32 kBatPowerExtern = 0xBD008E29u;
 constexpr quint32 kSocTargetSet = 0xD1DFC969u;
 constexpr quint32 kCalibDaysInAdvance = 0x672552DCu;
@@ -339,7 +339,8 @@ void RctWorker::pollTelemetry(bool includeSlow, bool includeLiveCells) {
     // --- Fast Live Data ---
     s.inverterStateCode = readU8(oid::kPrimState, s.inverterStateCode);
     s.inverterStateLabel = RctProtocol::inverterStateLabel(s.inverterStateCode);
-    s.isGrid = readBool(oid::kIsGrid, s.isGrid);
+    // power_mng.is_grid is not usable here: it can read 0 while the inverter is connected to the grid.
+    s.isGrid = !RctProtocol::isIslandOperation(readU16(oid::kIslandFlag, s.isGrid ? 0 : 1));
     const quint32 f0 = readU32(oid::kFault0, 0);
     const quint32 f1 = readU32(oid::kFault1, 0);
     const quint32 f2 = readU32(oid::kFault2, 0);

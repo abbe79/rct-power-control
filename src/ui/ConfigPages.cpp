@@ -13,7 +13,6 @@
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QSplitter>
-#include <QTimeZone>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <cmath>
@@ -220,11 +219,11 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_nextCalibDateEdit = new QDateTimeEdit(calibGroup);
     m_nextCalibDateEdit->setCalendarPopup(true);
     m_nextCalibDateEdit->setDisplayFormat(QStringLiteral("dd.MM.yyyy HH:mm"));
-    calibForm->addRow(QStringLiteral("Nächste Kalibrierung (WR-Zeit):"), makeApplyRow(m_nextCalibDateEdit, QStringLiteral("Schreiben"), [this] {
-        const quint32 epoch = static_cast<quint32>(
-            QDateTime(m_nextCalibDateEdit->date(), m_nextCalibDateEdit->time(), QTimeZone(0)).toSecsSinceEpoch());
+    calibForm->addRow(QStringLiteral("Nächste Kalibrierung (Ortszeit):"), makeApplyRow(m_nextCalibDateEdit, QStringLiteral("Schreiben"), [this] {
+        // Real UTC, unlike the timestamps of the event log
+        const quint32 epoch = static_cast<quint32>(m_nextCalibDateEdit->dateTime().toSecsSinceEpoch());
         const QString curDisp = m_snap.batteryNextCalibEpoch > 0
-            ? QDateTime::fromSecsSinceEpoch(m_snap.batteryNextCalibEpoch, QTimeZone(0)).toString(QStringLiteral("dd.MM.yyyy HH:mm"))
+            ? QDateTime::fromSecsSinceEpoch(m_snap.batteryNextCalibEpoch).toString(QStringLiteral("dd.MM.yyyy HH:mm"))
             : QStringLiteral("—");
         emit requestWrite(0xB6623608u, epoch, curDisp, AccessRole::Installer);
     }));
@@ -524,9 +523,7 @@ void SettingsPage::updateSnapshot(const TelemetrySnapshot& s) {
     if (!m_calibPowerSpin->hasFocus()) m_calibPowerSpin->setValue(s.batteryCalibChargeW);
     if (!m_calibDischargePowerSpin->hasFocus()) m_calibDischargePowerSpin->setValue(s.batteryCalibDischargeW);
     if (s.batteryNextCalibEpoch > 0 && !m_nextCalibDateEdit->hasFocus()) {
-        const QDateTime dt = QDateTime::fromSecsSinceEpoch(s.batteryNextCalibEpoch, QTimeZone(0));
-        m_nextCalibDateEdit->setDate(dt.date());
-        m_nextCalibDateEdit->setTime(dt.time());
+        m_nextCalibDateEdit->setDateTime(QDateTime::fromSecsSinceEpoch(s.batteryNextCalibEpoch));
     }
 
     if (m_relayModeCombo && !m_relayModeCombo->hasFocus()) {
