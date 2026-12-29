@@ -43,6 +43,7 @@ private:
     void openAlertSettingsDialog();
     void loadSettings();
     void saveSettings();
+    void quitApplication();
 
     RctController* m_controller = nullptr;
     RctProxyServer* m_proxyServer = nullptr;

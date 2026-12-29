@@ -1001,6 +1001,7 @@ RctController::RctController(QObject* parent) : QObject(parent) {
 
 RctController::~RctController() {
     m_timer.stop();
+    if (m_worker) m_worker->beginPriorityOp();
     m_thread.quit();
     m_thread.wait(3000);
 }

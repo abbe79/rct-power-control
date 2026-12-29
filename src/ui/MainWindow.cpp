@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -61,10 +62,27 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
+    m_quitting = true;
+    if (m_postWritePollTimer) m_postWritePollTimer->stop();
     if (m_proxyServer && m_proxyServer->isRunning()) {
         m_proxyServer->stop();
     }
+    if (m_tray) m_tray->hide();
     QMainWindow::closeEvent(event);
+    QCoreApplication::quit();
+}
+
+void MainWindow::quitApplication() {
+    if (m_quitting) return;
+    m_quitting = true;
+    saveSettings();
+    if (m_postWritePollTimer) m_postWritePollTimer->stop();
+    if (m_proxyServer && m_proxyServer->isRunning()) {
+        m_proxyServer->stop();
+    }
+    if (m_tray) m_tray->hide();
+    hide();
+    QCoreApplication::quit();
 }
 
 void MainWindow::buildMenuBar() {
@@ -96,10 +114,7 @@ void MainWindow::buildMenuBar() {
                                         QStringLiteral("Beenden"));
     quitAct->setShortcut(QKeySequence::Quit);
     quitAct->setMenuRole(QAction::QuitRole); // macOS: moves it to the application menu
-    connect(quitAct, &QAction::triggered, this, [this] {
-        m_quitting = true;
-        close();
-    });
+    connect(quitAct, &QAction::triggered, this, &MainWindow::quitApplication);
 
     auto* cfgMenu = menuBar()->addMenu(QStringLiteral("&Einstellungen"));
     auto* alertAct = cfgMenu->addAction(themeIcon(QStringLiteral("preferences-desktop-notification")),
@@ -531,10 +546,7 @@ void MainWindow::wireSignals() {
         activateWindow();
         m_energyPage->triggerPresetById(id);
     });
-    connect(m_tray, &TrayNotifier::quitRequested, this, [this] {
-        m_quitting = true;
-        close();
-    });
+    connect(m_tray, &TrayNotifier::quitRequested, this, &MainWindow::quitApplication);
 }
 
 bool MainWindow::trySetRole(AccessRole newRole) {

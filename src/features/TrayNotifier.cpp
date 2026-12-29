@@ -61,6 +61,16 @@ TrayNotifier::TrayNotifier(QObject* parent) : QObject(parent) {
     m_tray->show();
 }
 
+TrayNotifier::~TrayNotifier() {
+    if (m_tray) m_tray->hide();
+    delete m_menu;
+    m_menu = nullptr;
+}
+
+void TrayNotifier::hide() {
+    if (m_tray) m_tray->hide();
+}
+
 void TrayNotifier::setAlertSettings(const AlertSettings& settings) {
     m_settings = settings;
     if (m_available && m_tray && !m_settings.showSocBadge) {

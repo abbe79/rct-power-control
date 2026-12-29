@@ -26,8 +26,10 @@ class TrayNotifier : public QObject {
     Q_OBJECT
 public:
     explicit TrayNotifier(QObject* parent = nullptr);
+    ~TrayNotifier() override;
 
     bool isAvailable() const { return m_available; }
+    void hide();
     void setAlertSettings(const AlertSettings& settings);
     void setPausedState(bool paused);
     void onTelemetry(const TelemetrySnapshot& s);
