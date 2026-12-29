@@ -26,6 +26,16 @@ EXTRA_OIDS = [
         "W",
         "Battery discharge power at calibration",
     ),
+    (
+        # Official name unknown. RCT Power app: "Max. ins Last Batterie Entladeleistung [W]"
+        0x9AF45866,
+        "power_mng.max_load_discharge_power",
+        "POWER_MNG",
+        "RctDataType::Float",
+        "RctDataType::Float",
+        "W",
+        "Max. battery discharge power to the house load",
+    ),
 ]
 
 

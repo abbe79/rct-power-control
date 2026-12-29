@@ -29,6 +29,10 @@ private slots:
         QVERIFY(calibDis != nullptr);
         QCOMPARE(calibDis->name, QStringLiteral("power_mng.calib_discharge_power"));
         QCOMPARE(calibDis->responseType, RctDataType::Float);
+        const RctOidInfo* loadDis = findOidById(0x9AF45866u);
+        QVERIFY(loadDis != nullptr);
+        QCOMPARE(loadDis->responseType, RctDataType::Float);
+        QCOMPARE(loadDis->unit, QStringLiteral("W"));
         QVERIFY(faultDescriptions().size() >= 127);
     }
 
