@@ -52,15 +52,21 @@ jobs:
 
           install -Dm755 build/app/rct-power-control AppDir/usr/bin/rct-power-control
           install -Dm644 resources/rct-power-control.svg AppDir/usr/share/icons/hicolor/scalable/apps/rct-power-control.svg
+          install -Dm644 resources/rct-power-control.png AppDir/usr/share/icons/hicolor/256x256/apps/rct-power-control.png
+          install -Dm644 resources/rct-power-control.png AppDir/rct-power-control.png
+          ln -sf rct-power-control.png AppDir/.DirIcon
           install -Dm644 packaging/rct-power-control.desktop AppDir/usr/share/applications/rct-power-control.desktop
 
           mkdir -p dist
           LDAI_OUTPUT=dist/RCT-Power-Control-x86_64.AppImage ./linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
             --desktop-file AppDir/usr/share/applications/rct-power-control.desktop \
-            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/rct-power-control.svg \
+            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/rct-power-control.png \
             --plugin qt \
             --output appimage
+
+          test -s AppDir/.DirIcon
+          file -L AppDir/.DirIcon | grep -qi "PNG image data"
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v7
