@@ -247,51 +247,108 @@
 
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">Dynamische Stromtarife (aWATTar / Tibber)</h2>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <h2 class="card-title" style="margin:0;">Dynamische Stromtarife</h2>
+                <span class="badge" id="tf-provider-badge">aWATTar DE</span>
+              </div>
               <button type="button" class="btn btn-tonal btn-sm" onclick="refreshTariff()">Preise laden</button>
             </div>
-            <div class="tariff-bars" id="tariff-bars"></div>
-            <div class="muted" style="font-size:12px;margin:4px 0 12px;" id="tariff-status">Noch keine Tarifdaten geladen.</div>
-            <div class="grid-4" style="margin-bottom:12px;">
-              <label class="form-label">Anbieter
-                <select id="tf-provider" class="field write-ctrl">
-                  <option value="0">aWATTar DE</option>
-                  <option value="1">aWATTar AT</option>
-                  <option value="2">Tibber</option>
-                </select>
-              </label>
-              <label class="form-label">Aufschlag (ct/kWh)
-                <input id="tf-surcharge" type="number" step="0.1" class="field write-ctrl tabular" />
-              </label>
-              <label class="form-label">MwSt. (%)
-                <input id="tf-vat" type="number" step="0.5" class="field write-ctrl tabular" />
-              </label>
-              <label class="form-label">Ladegrenze (ct/kWh)
-                <input id="tf-charge-max" type="number" step="0.5" class="field write-ctrl tabular" />
-              </label>
-              <label class="form-label">Ziel-SOC (%)
-                <input id="tf-target-soc" type="number" min="10" max="100" step="5" class="field write-ctrl tabular" />
-              </label>
-              <label class="form-label">Ladeleistung (W)
-                <input id="tf-power" type="number" min="500" max="6000" step="100" class="field write-ctrl tabular" />
-              </label>
-              <label class="form-label">Entladesperre bis (ct/kWh)
-                <input id="tf-hold-max" type="number" step="0.5" class="field write-ctrl tabular" />
-              </label>
-              <label class="form-label">Tibber API-Token (optional)
-                <input id="tf-tibber-token" type="password" class="field write-ctrl" placeholder="Nur bei Tibber" />
-              </label>
+
+            <div class="tariff-alert hidden" id="tariff-error-box"></div>
+
+            <div class="tariff-kpi-grid">
+              <div class="card-low tariff-kpi">
+                <div class="tariff-kpi-label">Aktuell</div>
+                <div class="tariff-kpi-value tabular" id="tf-kpi-now">— ct/kWh</div>
+                <div class="tariff-kpi-sub" id="tf-kpi-now-sub">Keine Daten</div>
+              </div>
+              <div class="card-low tariff-kpi">
+                <div class="tariff-kpi-label">Minimum</div>
+                <div class="tariff-kpi-value tabular c-bat" id="tf-kpi-min">— ct/kWh</div>
+                <div class="tariff-kpi-sub" id="tf-kpi-min-sub">—</div>
+              </div>
+              <div class="card-low tariff-kpi">
+                <div class="tariff-kpi-label">Maximum</div>
+                <div class="tariff-kpi-value tabular c-pv" id="tf-kpi-max">— ct/kWh</div>
+                <div class="tariff-kpi-sub" id="tf-kpi-max-sub">—</div>
+              </div>
+              <div class="card-low tariff-kpi">
+                <div class="tariff-kpi-label">Automatik</div>
+                <div class="tariff-kpi-value" id="tf-kpi-state">Aus</div>
+                <div class="tariff-kpi-sub" id="tariff-status">Noch keine Tarifdaten geladen.</div>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-              <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
-                <button type="button" id="tf-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Tarif-Automatik"></button>
-                <span>Automatik aktiv</span>
-              </label>
-              <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
-                <button type="button" id="tf-hold-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Entladesperre aktiv"></button>
-                <span>Entladesperre aktiv</span>
-              </label>
-              <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="saveTariffConfig()">Tarif-Einstellungen speichern</button>
+
+            <div class="card-low tariff-chart-box">
+              <div class="tariff-chart-head">
+                <div class="tariff-hover-info tabular" id="tariff-hover-info">Preisverlauf (ct/kWh brutto)</div>
+                <div class="tariff-legend">
+                  <span><i class="tariff-legend-dot" style="background:#10b981;"></i>Laden</span>
+                  <span><i class="tariff-legend-dot" style="background:#f59e0b;"></i>Entladesperre</span>
+                  <span><i class="tariff-legend-dot" style="background:#2d9cdb;"></i>Normal</span>
+                </div>
+              </div>
+              <svg id="tariff-svg" class="svg-chart tariff-svg" viewBox="0 0 760 220" role="img" aria-label="Dynamischer Strompreisverlauf"></svg>
+            </div>
+
+            <div class="card-low" style="margin-bottom:12px;">
+              <div class="tariff-section-title">Preisquelle</div>
+              <div class="tariff-source-grid">
+                <label class="form-label">Anbieter
+                  <select id="tf-provider" class="field write-ctrl" onchange="onTariffProviderChange()">
+                    <option value="0">aWATTar DE</option>
+                    <option value="1">aWATTar AT</option>
+                    <option value="2">Tibber</option>
+                  </select>
+                </label>
+                <label class="form-label" id="tf-awattar-surcharge-wrap">Aufschlag / Netzentgelte (ct/kWh)
+                  <input id="tf-surcharge" type="number" step="0.1" class="field write-ctrl tabular" />
+                </label>
+                <label class="form-label" id="tf-awattar-vat-wrap">MwSt. (%)
+                  <input id="tf-vat" type="number" step="0.5" class="field write-ctrl tabular" />
+                </label>
+                <label class="form-label span-2 hidden" id="tf-tibber-wrap">
+                  <span class="tf-token-row">
+                    <span>Tibber API-Token</span>
+                    <span class="badge" id="tf-token-badge">Erforderlich</span>
+                  </span>
+                  <input id="tf-tibber-token" type="password" class="field write-ctrl" autocomplete="off" placeholder="Persönlicher Token von developer.tibber.com" />
+                  <span class="tariff-hint">Brutto-Endpreise werden direkt von Tibber übernommen (kein Aufschlag/MwSt. nötig).</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="card-low" style="margin-bottom:12px;">
+              <div class="tariff-section-title">Automatik-Regeln</div>
+              <div class="tariff-switches">
+                <label class="tariff-switch-item">
+                  <button type="button" id="tf-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on'); renderTariffChart();" aria-label="Tarif-Automatik"></button>
+                  <span>Automatik aktiv <span class="muted">(steuert Zwangsladung &amp; Freigabe)</span></span>
+                </label>
+                <label class="tariff-switch-item">
+                  <button type="button" id="tf-hold-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on'); renderTariffChart();" aria-label="Entladesperre aktiv"></button>
+                  <span>Entladesperre bei moderaten Preisen</span>
+                </label>
+              </div>
+              <div class="grid-4">
+                <label class="form-label">Ladegrenze (ct/kWh)
+                  <input id="tf-charge-max" type="number" step="0.5" class="field write-ctrl tabular" oninput="renderTariffChart()" />
+                </label>
+                <label class="form-label">Ziel-SOC (%)
+                  <input id="tf-target-soc" type="number" min="10" max="100" step="5" class="field write-ctrl tabular" />
+                </label>
+                <label class="form-label">Ladeleistung (W)
+                  <input id="tf-power" type="number" min="500" max="6000" step="100" class="field write-ctrl tabular" />
+                </label>
+                <label class="form-label">Sperre bis (ct/kWh)
+                  <input id="tf-hold-max" type="number" step="0.5" class="field write-ctrl tabular" oninput="renderTariffChart()" />
+                </label>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-filled write-ctrl" onclick="saveTariffConfig()">Tarif-Einstellungen speichern</button>
+              <button type="button" class="btn btn-tonal" onclick="refreshTariff()">Preise aktualisieren</button>
             </div>
           </div>
         </section>

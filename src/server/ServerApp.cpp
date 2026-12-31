@@ -493,9 +493,7 @@ void ServerApp::wireSignals() {
     connect(&m_tariff, &TariffManager::pricesUpdated, this,
             [this](const QVector<TariffPriceSlot>& priceSlots, const QString& error) {
                 m_lastTariffError = error;
-                if (error.isEmpty()) {
-                    m_lastTariffSlots = priceSlots;
-                }
+                m_lastTariffSlots = priceSlots;
                 QJsonObject o;
                 o[QStringLiteral("ok")] = error.isEmpty();
                 o[QStringLiteral("error")] = error;
@@ -1233,12 +1231,24 @@ void ServerApp::registerRoutes() {
         bool ok = false;
         const QJsonObject body = req.jsonBody(&ok);
         if (!ok) return HttpResponse::error(400, QStringLiteral("Ungültiges JSON."));
+
+        const TariffProvider oldProvider = m_cfg.tariff.provider;
+        const double oldSurcharge = m_cfg.tariff.surchargeCtKwh;
+        const double oldVat = m_cfg.tariff.vatPct;
+        const QString oldToken = m_cfg.tariff.tibberToken;
+
         if (body.contains(QStringLiteral("enabled"))) m_cfg.tariff.enabled = body.value(QStringLiteral("enabled")).toBool();
-        if (body.contains(QStringLiteral("provider"))) m_cfg.tariff.provider = static_cast<TariffProvider>(body.value(QStringLiteral("provider")).toInt());
+        if (body.contains(QStringLiteral("provider"))) {
+            const int provInt = qBound(0, body.value(QStringLiteral("provider")).toInt(0), 2);
+            m_cfg.tariff.provider = static_cast<TariffProvider>(provInt);
+        }
         if (body.contains(QStringLiteral("surchargeCtKwh"))) m_cfg.tariff.surchargeCtKwh = body.value(QStringLiteral("surchargeCtKwh")).toDouble();
         if (body.contains(QStringLiteral("vatPct"))) m_cfg.tariff.vatPct = body.value(QStringLiteral("vatPct")).toDouble();
-        if (body.contains(QStringLiteral("tibberToken")) && !body.value(QStringLiteral("tibberToken")).toString().isEmpty()) {
-            m_cfg.tariff.tibberToken = body.value(QStringLiteral("tibberToken")).toString().trimmed();
+        if (body.value(QStringLiteral("clearTibberToken")).toBool(false)) {
+            m_cfg.tariff.tibberToken.clear();
+        } else if (body.contains(QStringLiteral("tibberToken"))) {
+            const QString tok = body.value(QStringLiteral("tibberToken")).toString().trimmed();
+            if (!tok.isEmpty()) m_cfg.tariff.tibberToken = tok;
         }
         if (body.contains(QStringLiteral("chargeMaxCt"))) m_cfg.tariff.chargeMaxCt = body.value(QStringLiteral("chargeMaxCt")).toDouble();
         if (body.contains(QStringLiteral("chargeTargetSoc"))) m_cfg.tariff.chargeTargetSoc = body.value(QStringLiteral("chargeTargetSoc")).toDouble();
@@ -1246,11 +1256,42 @@ void ServerApp::registerRoutes() {
         if (body.contains(QStringLiteral("holdDischargeEnabled"))) m_cfg.tariff.holdDischargeEnabled = body.value(QStringLiteral("holdDischargeEnabled")).toBool();
         if (body.contains(QStringLiteral("holdMaxCt"))) m_cfg.tariff.holdMaxCt = body.value(QStringLiteral("holdMaxCt")).toDouble();
         saveConfigFile();
+
+        const bool providerChanged = (oldProvider != m_cfg.tariff.provider);
+        const bool tokenChanged = (oldToken != m_cfg.tariff.tibberToken);
+        const bool sourceChanged = providerChanged
+            || (oldSurcharge != m_cfg.tariff.surchargeCtKwh)
+            || (oldVat != m_cfg.tariff.vatPct)
+            || tokenChanged;
+
+        if (providerChanged) {
+            m_lastTariffSlots.clear();
+            m_lastTariffError.clear();
+            QJsonObject cleared;
+            cleared[QStringLiteral("ok")] = true;
+            cleared[QStringLiteral("error")] = QString();
+            cleared[QStringLiteral("slots")] = QJsonArray{};
+            m_http.broadcastEvent(QStringLiteral("tariff"), compactJson(cleared));
+        }
+
         if (m_cfg.tariff.enabled) {
             m_tariffTimer.start();
-            m_tariff.fetchPrices(m_cfg.tariff);
         } else {
             m_tariffTimer.stop();
+        }
+
+        if (m_cfg.tariff.enabled || sourceChanged) {
+            if (m_cfg.tariff.provider == TariffProvider::Tibber && m_cfg.tariff.tibberToken.trimmed().isEmpty()) {
+                m_lastTariffSlots.clear();
+                m_lastTariffError = QStringLiteral("Bitte einen Tibber API-Token eintragen und speichern.");
+                QJsonObject errEv;
+                errEv[QStringLiteral("ok")] = false;
+                errEv[QStringLiteral("error")] = m_lastTariffError;
+                errEv[QStringLiteral("slots")] = QJsonArray{};
+                m_http.broadcastEvent(QStringLiteral("tariff"), compactJson(errEv));
+            } else {
+                m_tariff.fetchPrices(m_cfg.tariff);
+            }
         }
         return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("config"), JsonSerializer::tariffConfigToJson(m_cfg.tariff)}});
     });

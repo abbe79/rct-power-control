@@ -264,13 +264,22 @@ private slots:
         QCOMPARE(dec.writes[2].oid, 0xBD008E29u);
         QVERIFY(qAbs(dec.writes[2].value.toDouble() + 2500.0) < 0.1);
 
-        // Tibber parsing
+        // Tibber parsing (hourly)
         const QByteArray tibberJson = R"({"data":{"viewer":{"homes":[{"currentSubscription":{"priceInfo":{"today":[{"total":0.285,"energy":0.11,"startsAt":"2026-12-26T12:00:00.000+01:00"}],"tomorrow":[{"total":0.195,"energy":0.05,"startsAt":"2026-12-27T02:00:00.000+01:00"}]}}}]}}})";
         auto tSlots = TariffManager::parseTibberJson(tibberJson, &err);
         QVERIFY(err.isEmpty());
         QCOMPARE(tSlots.size(), 2);
         QVERIFY(qAbs(tSlots[0].grossCtKwh - 28.5) < 0.01);
         QVERIFY(qAbs(tSlots[1].grossCtKwh - 19.5) < 0.01);
+        QCOMPARE(tSlots[0].endEpochSec - tSlots[0].startEpochSec, 3600LL);
+
+        // Tibber parsing (15-minute quarter-hourly slots)
+        const QByteArray tibber15Json = R"({"data":{"viewer":{"homes":[{"currentSubscription":{"priceInfo":{"today":[{"total":0.240,"energy":0.08,"startsAt":"2026-12-26T00:00:00.000+01:00"},{"total":0.255,"energy":0.09,"startsAt":"2026-12-26T00:15:00.000+01:00"}],"tomorrow":[]}}}]}}})";
+        auto t15Slots = TariffManager::parseTibberJson(tibber15Json, &err);
+        QVERIFY(err.isEmpty());
+        QCOMPARE(t15Slots.size(), 2);
+        QCOMPARE(t15Slots[0].endEpochSec - t15Slots[0].startEpochSec, 900LL);
+        QCOMPARE(t15Slots[1].endEpochSec - t15Slots[1].startEpochSec, 900LL);
     }
 
     void testLocalArchiveSqliteMemory() {

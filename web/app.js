@@ -65,6 +65,9 @@
   let lastVisibleOids = [];
   let lastDiffRows = [];
   let lastDiffPathA = '';
+  let tariffDisplayedSlots = [];
+  let tariffHoverIdx = -1;
+  const PROVIDER_NAMES = { 0: 'aWATTar DE', 1: 'aWATTar AT', 2: 'Tibber' };
 
   let registry = [];
   let oidLastValues = {};
@@ -523,71 +526,348 @@
     } catch (e) { showSnack(e.message); }
   };
 
+  function fmtSlotTime(sec) {
+    const d = new Date(sec * 1000);
+    return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function fmtSlotDayTime(sec) {
+    const d = new Date(sec * 1000);
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    const tmr = new Date(now); tmr.setDate(now.getDate() + 1);
+    const dayLbl = sameDay ? 'Heute' : (d.toDateString() === tmr.toDateString() ? 'Morgen' : d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }));
+    return `${dayLbl} ${fmtSlotTime(sec)}`;
+  }
+
+  function getTariffProviderName(prov) {
+    return PROVIDER_NAMES[Number(prov)] || 'aWATTar DE';
+  }
+
+  function updateTariffProviderFields() {
+    const prov = Number(el('tf-provider').value);
+    const isTibber = prov === 2;
+    el('tf-awattar-surcharge-wrap').classList.toggle('hidden', isTibber);
+    el('tf-awattar-vat-wrap').classList.toggle('hidden', isTibber);
+    el('tf-tibber-wrap').classList.toggle('hidden', !isTibber);
+    el('tf-provider-badge').textContent = getTariffProviderName(prov);
+
+    const hasTok = !!(state.tariff && state.tariff.config && state.tariff.config.hasTibberToken);
+    const badge = el('tf-token-badge');
+    badge.textContent = hasTok ? 'Token gespeichert' : 'Erforderlich';
+    badge.classList.toggle('badge-ok', hasTok);
+    badge.classList.toggle('badge-warn', !hasTok);
+    el('tf-tibber-token').placeholder = hasTok
+      ? 'Gespeichert – leer lassen zum Behalten oder neuen Token eingeben'
+      : 'Persönlicher Token von developer.tibber.com';
+  }
+
+  window.onTariffProviderChange = () => {
+    updateTariffProviderFields();
+  };
+
+  function populateTariffForm() {
+    const tc = (state.tariff && state.tariff.config) || {};
+    el('tf-provider').value = String(tc.provider ?? 0);
+    el('tf-surcharge').value = tc.surchargeCtKwh ?? 14.5;
+    el('tf-vat').value = tc.vatPct ?? 19;
+    el('tf-charge-max').value = tc.chargeMaxCt ?? 20;
+    el('tf-target-soc').value = tc.chargeTargetSoc ?? 85;
+    el('tf-power').value = tc.chargePowerW ?? 2500;
+    el('tf-hold-max').value = tc.holdMaxCt ?? 25;
+    el('tf-enabled-sw').classList.toggle('on', !!tc.enabled);
+    el('tf-hold-sw').classList.toggle('on', tc.holdDischargeEnabled !== false);
+    el('tf-tibber-token').value = '';
+    updateTariffProviderFields();
+  }
+
+  function isTariffSourceDirty() {
+    const tc = (state.tariff && state.tariff.config) || {};
+    const prov = Number(el('tf-provider').value);
+    if (prov !== Number(tc.provider ?? 0)) return true;
+    if (el('tf-tibber-token').value.trim().length > 0) return true;
+    if (prov !== 2) {
+      if (Math.abs((Number(el('tf-surcharge').value) || 0) - Number(tc.surchargeCtKwh ?? 14.5)) > 0.001) return true;
+      if (Math.abs((Number(el('tf-vat').value) || 0) - Number(tc.vatPct ?? 19)) > 0.001) return true;
+    }
+    return false;
+  }
+
+  function updateTariffHoverInfo(idx, nowSec) {
+    const box = el('tariff-hover-info');
+    if (!tariffDisplayedSlots.length) {
+      box.textContent = 'Preisverlauf (ct/kWh brutto)';
+      return;
+    }
+    let slot = idx >= 0 && idx < tariffDisplayedSlots.length ? tariffDisplayedSlots[idx] : null;
+    let prefix = '';
+    if (!slot) {
+      slot = tariffDisplayedSlots.find(x => nowSec >= x.startEpochSec && nowSec < x.endEpochSec) || tariffDisplayedSlots[0];
+      prefix = (nowSec >= slot.startEpochSec && nowSec < slot.endEpochSec) ? 'Jetzt · ' : 'Auswahl · ';
+    }
+    const range = `${fmtSlotDayTime(slot.startEpochSec)}–${fmtSlotTime(slot.endEpochSec)}`;
+    const market = Number.isFinite(slot.marketEurMwh) ? ` · Börse/Energie ${fmtNum(slot.marketEurMwh, 1)} €/MWh` : '';
+    box.textContent = `${prefix}${range}: ${fmtNum(slot.grossCtKwh, 2)} ct/kWh${market}`;
+  }
+
+  window.renderTariffChart = () => {
+    const errBox = el('tariff-error-box');
+    const errText = (state.tariff && state.tariff.error) || '';
+    if (errText) {
+      errBox.textContent = errText;
+      errBox.classList.remove('hidden');
+    } else {
+      errBox.classList.add('hidden');
+      errBox.textContent = '';
+    }
+
+    const tc = (state.tariff && state.tariff.config) || {};
+    const savedEnabled = !!tc.enabled;
+    const savedProv = getTariffProviderName(tc.provider ?? 0);
+    const chargeMax = Number(el('tf-charge-max').value);
+    const holdMax = Number(el('tf-hold-max').value);
+    const holdEnabled = el('tf-hold-sw').classList.contains('on');
+    const chargeMaxVal = Number.isFinite(chargeMax) ? chargeMax : Number(tc.chargeMaxCt ?? 20);
+    const holdMaxVal = Number.isFinite(holdMax) ? holdMax : Number(tc.holdMaxCt ?? 25);
+
+    el('tf-kpi-state').textContent = savedEnabled ? 'Aktiv' : 'Aus';
+    el('tf-kpi-state').className = `tariff-kpi-value ${savedEnabled ? 'c-bat' : 'muted'}`;
+
+    const allSlots = (state.tariff && state.tariff.slots) || [];
+    const svg = el('tariff-svg');
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    if (!allSlots.length) {
+      tariffDisplayedSlots = [];
+      el('tf-kpi-now').textContent = '— ct/kWh';
+      el('tf-kpi-now-sub').textContent = savedProv;
+      el('tf-kpi-min').textContent = '— ct/kWh';
+      el('tf-kpi-min-sub').textContent = '—';
+      el('tf-kpi-max').textContent = '— ct/kWh';
+      el('tf-kpi-max-sub').textContent = '—';
+      el('tariff-status').textContent = errText ? 'Abruf fehlgeschlagen' : 'Noch keine Tarifdaten geladen.';
+      updateTariffHoverInfo(-1, nowSec);
+      svg.innerHTML = `<text x="380" y="112" text-anchor="middle" fill="var(--md-on-muted)" font-size="14">${esc(errText || 'Noch keine Strompreise geladen. Klicke auf „Preise laden“.')}</text>`;
+      return;
+    }
+
+    const upcoming = allSlots.filter(x => x.endEpochSec > nowSec - 2 * 3600);
+    const slots = upcoming.length ? upcoming : allSlots;
+    tariffDisplayedSlots = slots;
+
+    const cur = allSlots.find(x => nowSec >= x.startEpochSec && nowSec < x.endEpochSec);
+    if (cur) {
+      const modeLbl = cur.grossCtKwh <= chargeMaxVal ? 'Ladepreis'
+        : (holdEnabled && cur.grossCtKwh <= holdMaxVal) ? 'Entladesperre' : 'Normalpreis';
+      el('tf-kpi-now').textContent = `${fmtNum(cur.grossCtKwh, 1)} ct/kWh`;
+      el('tf-kpi-now-sub').textContent = `${fmtSlotTime(cur.startEpochSec)}–${fmtSlotTime(cur.endEpochSec)} · ${modeLbl}`;
+    } else {
+      el('tf-kpi-now').textContent = '— ct/kWh';
+      el('tf-kpi-now-sub').textContent = 'Kein aktiver Slot';
+    }
+
+    const statSlots = allSlots.filter(x => x.endEpochSec > nowSec);
+    const pool = statSlots.length ? statSlots : slots;
+    let minSlot = pool[0], maxSlot = pool[0];
+    pool.forEach(s => {
+      if (s.grossCtKwh < minSlot.grossCtKwh) minSlot = s;
+      if (s.grossCtKwh > maxSlot.grossCtKwh) maxSlot = s;
+    });
+    el('tf-kpi-min').textContent = `${fmtNum(minSlot.grossCtKwh, 1)} ct/kWh`;
+    el('tf-kpi-min-sub').textContent = fmtSlotDayTime(minSlot.startEpochSec);
+    el('tf-kpi-max').textContent = `${fmtNum(maxSlot.grossCtKwh, 1)} ct/kWh`;
+    el('tf-kpi-max-sub').textContent = fmtSlotDayTime(maxSlot.startEpochSec);
+
+    const stepMin = slots.length >= 2 ? Math.round((slots[1].startEpochSec - slots[0].startEpochSec) / 60) : 60;
+    const stepLbl = stepMin > 0 && stepMin < 60 ? `${stepMin}-Min-Slots` : 'Stunden-Slots';
+    el('tariff-status').textContent = (state.tariff.decision && state.tariff.decision.trim())
+      ? state.tariff.decision
+      : `${allSlots.length} ${stepLbl} (${savedProv})`;
+
+    // Draw responsive SVG chart
+    const W = 760, H = 220, pl = 48, pr = 16, pt = 22, pb = 32;
+    const iw = W - pl - pr, ih = H - pt - pb;
+    let minP = 0;
+    let maxP = Math.max(chargeMaxVal, holdEnabled ? holdMaxVal : chargeMaxVal, 10) + 4;
+    slots.forEach(s => {
+      if (s.grossCtKwh < minP) minP = s.grossCtKwh;
+      if (s.grossCtKwh > maxP) maxP = s.grossCtKwh;
+    });
+    const rawSpan = Math.max(5, maxP - minP);
+    maxP += rawSpan * 0.1;
+    if (minP < 0) minP -= rawSpan * 0.08;
+    const span = Math.max(1, maxP - minP);
+    const yFor = v => pt + ih - ((v - minP) / span) * ih;
+    const zeroY = yFor(0);
+
+    // Y-axis gridlines
+    const gridParts = [];
+    const steps = 4;
+    for (let i = 0; i <= steps; i++) {
+      const val = minP + (maxP - minP) * (i / steps);
+      const y = yFor(val);
+      gridParts.push(`<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="var(--md-outline-soft)" stroke-dasharray="${i === 0 ? '' : '3 3'}"/>`);
+      gridParts.push(`<text x="${pl - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--md-on-muted)" font-size="11">${fmtNum(val, 0)}</text>`);
+    }
+    gridParts.push(`<text x="12" y="${(pt + ih / 2).toFixed(1)}" text-anchor="middle" fill="var(--md-on-muted)" font-size="11" transform="rotate(-90 12 ${(pt + ih / 2).toFixed(1)})">ct/kWh</text>`);
+    if (minP < 0) {
+      gridParts.push(`<line x1="${pl}" y1="${zeroY.toFixed(1)}" x2="${W - pr}" y2="${zeroY.toFixed(1)}" stroke="var(--md-outline)" stroke-width="1"/>`);
+    }
+
+    // Bars
+    const n = slots.length;
+    const slotW = iw / n;
+    const barW = Math.max(2, n >= 48 ? slotW * 0.84 : slotW * 0.74);
+    const barsParts = [];
+    const nowMarkers = [];
+
+    for (let i = 0; i < n; i++) {
+      const s = slots[i];
+      const isNow = (nowSec >= s.startEpochSec && nowSec < s.endEpochSec);
+      const isHover = (i === tariffHoverIdx);
+      const col = s.grossCtKwh <= chargeMaxVal ? '#10b981'
+        : (holdEnabled && s.grossCtKwh <= holdMaxVal) ? '#f59e0b' : '#2d9cdb';
+      const xCenter = pl + (i + 0.5) * slotW;
+      const x = xCenter - barW / 2;
+      const valY = yFor(s.grossCtKwh);
+      const topY = Math.min(zeroY, valY);
+      const bh = Math.max(2, Math.abs(valY - zeroY));
+
+      if (isNow) {
+        nowMarkers.push(`<rect x="${(pl + i * slotW).toFixed(1)}" y="${pt}" width="${slotW.toFixed(1)}" height="${ih}" fill="var(--md-on-bg)" fill-opacity="0.06"/>`);
+        nowMarkers.push(`<text x="${xCenter.toFixed(1)}" y="${pt - 6}" text-anchor="middle" fill="var(--md-on-bg)" font-size="10" font-weight="600">Jetzt</text>`);
+      }
+
+      const stroke = isHover ? ' stroke="var(--md-on-bg)" stroke-width="1.8"' : (isNow ? ' stroke="var(--md-on-bg)" stroke-width="1.4"' : '');
+      const opacity = isHover ? '1' : (isNow ? '0.98' : '0.84');
+      barsParts.push(`<rect x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${n >= 48 ? 1.5 : 3}" fill="${col}" fill-opacity="${opacity}"${stroke}/>`);
+    }
+
+    // Threshold lines
+    const threshParts = [];
+    const drawThresh = (val, col, label, alignRightOffset = 0) => {
+      if (!Number.isFinite(val) || val < minP || val > maxP) return;
+      const y = yFor(val);
+      threshParts.push(`<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="1.4" stroke-dasharray="5 4"/>`);
+      threshParts.push(`<rect x="${(W - pr - 102 - alignRightOffset).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="100" height="14" rx="4" fill="var(--md-surface-low)" fill-opacity="0.88"/>`);
+      threshParts.push(`<text x="${(W - pr - 6 - alignRightOffset).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="end" fill="${col}" font-size="10.5" font-weight="600">${esc(label)}</text>`);
+    };
+    const closeThresh = holdEnabled && Math.abs(holdMaxVal - chargeMaxVal) < (maxP - minP) * 0.11;
+    drawThresh(chargeMaxVal, '#10b981', `Laden ≤ ${fmtNum(chargeMaxVal, 1)}`, 0);
+    if (holdEnabled) {
+      drawThresh(holdMaxVal, '#f59e0b', `Sperre ≤ ${fmtNum(holdMaxVal, 1)}`, closeThresh ? 108 : 0);
+    }
+
+    // X-axis non-overlapping time labels
+    const xParts = [];
+    const totalHours = Math.max(1, (slots[n - 1].endEpochSec - slots[0].startEpochSec) / 3600);
+    const tickEveryHours = totalHours <= 14 ? 2 : totalHours <= 28 ? 3 : totalHours <= 42 ? 4 : 6;
+    let lastLabelX = -999;
+    let lastDay = '';
+    for (let i = 0; i < n; i++) {
+      const d = new Date(slots[i].startEpochSec * 1000);
+      const hh = d.getHours();
+      const mm = d.getMinutes();
+      const x = pl + (i + 0.5) * slotW;
+      const dayKey = d.toDateString();
+      const isMidnight = hh === 0 && mm === 0;
+      if (i === 0 || (mm === 0 && (hh % tickEveryHours === 0 || isMidnight))) {
+        if (x - lastLabelX >= 48 || (i === 0 && n > 1)) {
+          const timeStr = `${String(hh).padStart(2, '0')}:00`;
+          const lbl = (isMidnight && lastDay && lastDay !== dayKey)
+            ? `${d.toLocaleDateString('de-DE', { weekday: 'short' })} ${timeStr}`
+            : timeStr;
+          xParts.push(`<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="${isMidnight ? 'var(--md-on-bg)' : 'var(--md-on-muted)'}" font-size="11" font-weight="${isMidnight ? '600' : '400'}">${esc(lbl)}</text>`);
+          lastLabelX = x;
+          lastDay = dayKey;
+        }
+      }
+    }
+    if (n > 1) {
+      xParts.push(`<line x1="${pl}" y1="${pt + ih}" x2="${W - pr}" y2="${pt + ih}" stroke="var(--md-outline)"/>`);
+    }
+
+    svg.innerHTML = `${gridParts.join('')}${nowMarkers.join('')}${barsParts.join('')}${threshParts.join('')}${xParts.join('')}`;
+    updateTariffHoverInfo(tariffHoverIdx, nowSec);
+  };
+
+  function initTariffChartEvents() {
+    const svg = el('tariff-svg');
+    if (!svg) return;
+    const pickIdx = ev => {
+      if (!tariffDisplayedSlots.length) return -1;
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return -1;
+      const svgX = ((ev.clientX - rect.left) / rect.width) * 760;
+      const pl = 48, pr = 16, iw = 760 - pl - pr;
+      if (svgX < pl || svgX > 760 - pr) return -1;
+      return Math.max(0, Math.min(tariffDisplayedSlots.length - 1, Math.floor(((svgX - pl) / iw) * tariffDisplayedSlots.length)));
+    };
+    svg.addEventListener('pointermove', ev => {
+      const idx = pickIdx(ev);
+      if (idx !== tariffHoverIdx) {
+        tariffHoverIdx = idx;
+        renderTariffChart();
+      }
+    });
+    svg.addEventListener('click', ev => {
+      tariffHoverIdx = pickIdx(ev);
+      renderTariffChart();
+    });
+    svg.addEventListener('pointerleave', () => {
+      if (tariffHoverIdx !== -1) {
+        tariffHoverIdx = -1;
+        renderTariffChart();
+      }
+    });
+  }
+
   function renderEnergy() {
     const s = state.telemetry || {};
     el('fc-state-badge').textContent = s.socStrategyCode === 2
       ? `Extern (${Math.round(s.batteryPowerExternW || 0)} W)`
       : (s.socStrategyLabel || 'Normal');
+    renderTariffChart();
+  }
 
-    const tc = (state.tariff && state.tariff.config) || {};
-    if (document.activeElement !== el('tf-surcharge') && document.activeElement !== el('tf-tibber-token') &&
-        document.activeElement !== el('tf-target-soc') && document.activeElement !== el('tf-power') &&
-        document.activeElement !== el('tf-hold-max')) {
-      el('tf-provider').value = String(tc.provider ?? 0);
-      el('tf-surcharge').value = tc.surchargeCtKwh ?? 14.5;
-      el('tf-vat').value = tc.vatPct ?? 19;
-      el('tf-charge-max').value = tc.chargeMaxCt ?? 20;
-      el('tf-target-soc').value = tc.chargeTargetSoc ?? 85;
-      el('tf-power').value = tc.chargePowerW ?? 2500;
-      el('tf-hold-max').value = tc.holdMaxCt ?? 25;
-      el('tf-enabled-sw').classList.toggle('on', !!tc.enabled);
-      el('tf-hold-sw').classList.toggle('on', tc.holdDischargeEnabled !== false);
-      el('tf-tibber-token').placeholder = tc.hasTibberToken ? 'Gespeichert (leer lassen zum Behalten)' : 'Nur bei Tibber';
-    }
-
-    const slots = (state.tariff && state.tariff.slots) || [];
-    const bars = el('tariff-bars');
-    if (slots.length === 0) {
-      bars.innerHTML = '';
-      el('tariff-status').textContent = state.tariff.error || 'Noch keine Tarifdaten geladen.';
-      return;
-    }
-    const maxCt = Math.max(10, ...slots.map(x => Math.max(0, x.grossCtKwh)));
-    const chargeMax = Number(tc.chargeMaxCt ?? 20);
-    bars.innerHTML = slots.slice(0, 24).map(x => {
-      const h = Math.max(6, Math.round((Math.max(0, x.grossCtKwh) / maxCt) * 84));
-      const color = x.grossCtKwh <= chargeMax ? '#10b981' : '#2d9cdb';
-      const hh = new Date(x.startEpochSec * 1000).getHours();
-      return `<div class="tariff-bar-col" title="${fmtNum(x.grossCtKwh, 1)} ct/kWh">
-        <div class="tariff-bar" style="height:${h}px;background:${color}"></div>
-        <span class="muted" style="font-size:12px;">${String(hh).padStart(2, '0')}</span>
-      </div>`;
-    }).join('');
-    el('tariff-status').textContent = `${slots.length} Preis-Slots geladen${state.tariff.decision ? ' · ' + state.tariff.decision : ''}`;
+  function buildTariffPayload() {
+    const payload = {
+      enabled: el('tf-enabled-sw').classList.contains('on'),
+      provider: Number(el('tf-provider').value),
+      surchargeCtKwh: Number(el('tf-surcharge').value),
+      vatPct: Number(el('tf-vat').value),
+      chargeMaxCt: Number(el('tf-charge-max').value),
+      chargeTargetSoc: Number(el('tf-target-soc').value),
+      chargePowerW: Number(el('tf-power').value),
+      holdDischargeEnabled: el('tf-hold-sw').classList.contains('on'),
+      holdMaxCt: Number(el('tf-hold-max').value),
+    };
+    const tok = el('tf-tibber-token').value.trim();
+    if (tok) payload.tibberToken = tok;
+    return payload;
   }
 
   window.refreshTariff = async () => {
-    try { await api('POST', '/api/tariff/refresh'); showSnack('Tarifpreise werden geladen…'); }
-    catch (e) { showSnack(e.message); }
+    try {
+      if (state.auth.canWrite && isTariffSourceDirty()) {
+        const res = await api('POST', '/api/tariff/config', buildTariffPayload());
+        if (res && res.config) state.tariff.config = res.config;
+        populateTariffForm();
+        renderTariffChart();
+        showSnack('Tarif-Quelle gespeichert & Preise werden geladen…');
+        return;
+      }
+      await api('POST', '/api/tariff/refresh');
+      showSnack('Tarifpreise werden geladen…');
+    } catch (e) { showSnack(e.message); }
   };
 
   window.saveTariffConfig = async () => {
     try {
-      const payload = {
-        enabled: el('tf-enabled-sw').classList.contains('on'),
-        provider: Number(el('tf-provider').value),
-        surchargeCtKwh: Number(el('tf-surcharge').value),
-        vatPct: Number(el('tf-vat').value),
-        chargeMaxCt: Number(el('tf-charge-max').value),
-        chargeTargetSoc: Number(el('tf-target-soc').value),
-        chargePowerW: Number(el('tf-power').value),
-        holdDischargeEnabled: el('tf-hold-sw').classList.contains('on'),
-        holdMaxCt: Number(el('tf-hold-max').value),
-      };
-      const tok = el('tf-tibber-token').value.trim();
-      if (tok) payload.tibberToken = tok;
-      await api('POST', '/api/tariff/config', payload);
-      el('tf-tibber-token').value = '';
+      const res = await api('POST', '/api/tariff/config', buildTariffPayload());
+      if (res && res.config) state.tariff.config = res.config;
+      populateTariffForm();
+      renderTariffChart();
       showSnack('Tarif-Einstellungen gespeichert.');
     } catch (e) { showSnack(e.message); }
   };
@@ -1036,6 +1316,11 @@
   };
 
   // Proxy & Logs
+  function populateProxyForm() {
+    const cfg = state.config || {};
+    el('px-allow-ips').value = Array.isArray(cfg.proxyWriteAllowIps) ? cfg.proxyWriteAllowIps.join(', ') : '';
+  }
+
   function renderProxy() {
     const p = state.proxy || {};
     const cfg = state.config || {};
@@ -1047,9 +1332,6 @@
       ? `Port ${p.boundPort} → ${cfg.upstreamHost || '—'}:${cfg.upstreamPort || 8899} · Upstream ${p.upstreamConnected ? 'verbunden' : 'getrennt'}`
       : 'Proxy deaktiviert';
     el('proxy-ro-sw').classList.toggle('on', !!cfg.proxyReadOnly);
-    if (document.activeElement !== el('px-allow-ips')) {
-      el('px-allow-ips').value = Array.isArray(cfg.proxyWriteAllowIps) ? cfg.proxyWriteAllowIps.join(', ') : '';
-    }
     el('px-cache-ttl').textContent = `Cache: ${cfg.liveCacheMs ?? 2500} ms / ${Math.round((cfg.slowCacheMs ?? 30000) / 1000)} s`;
 
     el('px-clients').textContent = String(clients.length);
@@ -1082,6 +1364,7 @@
     try {
       await api('POST', '/api/proxy/config', { writeAllowIps: ips });
       state.config.proxyWriteAllowIps = ips;
+      populateProxyForm();
       renderProxy();
       showSnack('Write-Allow-IPs gespeichert.');
     } catch (e) { showSnack(e.message); }
@@ -1333,7 +1616,8 @@
       const d = JSON.parse(ev.data);
       state.tariff.slots = d.slots || [];
       state.tariff.error = d.error || '';
-      renderEnergy();
+      tariffHoverIdx = -1;
+      renderTariffChart();
     });
   }
 
@@ -1344,6 +1628,8 @@
       if (state.auth.canRead) {
         const s = await api('GET', '/api/state');
         state = Object.assign(state, s);
+        populateTariffForm();
+        populateProxyForm();
         renderAll();
         connectSse();
       }
@@ -1355,5 +1641,6 @@
 
   initTheme();
   initTimeseriesControls();
+  initTariffChartEvents();
   loadInitial();
 })();

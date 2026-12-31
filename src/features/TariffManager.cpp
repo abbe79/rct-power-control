@@ -114,6 +114,23 @@ QVector<TariffPriceSlot> TariffManager::parseTibberJson(const QByteArray& json, 
     std::sort(out.begin(), out.end(), [](const TariffPriceSlot& a, const TariffPriceSlot& b) {
         return a.startEpochSec < b.startEpochSec;
     });
+    qint64 stepSec = 3600;
+    for (int i = 0; i + 1 < out.size(); ++i) {
+        const qint64 gap = out[i + 1].startEpochSec - out[i].startEpochSec;
+        if (gap >= 300 && gap <= 3600) {
+            stepSec = qMin(stepSec, gap);
+        }
+    }
+    for (int i = 0; i < out.size(); ++i) {
+        qint64 endSec = out[i].startEpochSec + stepSec;
+        if (i + 1 < out.size()) {
+            const qint64 gap = out[i + 1].startEpochSec - out[i].startEpochSec;
+            if (gap >= 300 && gap <= 3600) {
+                endSec = out[i + 1].startEpochSec;
+            }
+        }
+        out[i].endEpochSec = endSec;
+    }
     return out;
 }
 
