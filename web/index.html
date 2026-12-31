@@ -269,11 +269,27 @@
               <label class="form-label">Ladegrenze (ct/kWh)
                 <input id="tf-charge-max" type="number" step="0.5" class="field write-ctrl tabular" />
               </label>
+              <label class="form-label">Ziel-SOC (%)
+                <input id="tf-target-soc" type="number" min="10" max="100" step="5" class="field write-ctrl tabular" />
+              </label>
+              <label class="form-label">Ladeleistung (W)
+                <input id="tf-power" type="number" min="500" max="6000" step="100" class="field write-ctrl tabular" />
+              </label>
+              <label class="form-label">Entladesperre bis (ct/kWh)
+                <input id="tf-hold-max" type="number" step="0.5" class="field write-ctrl tabular" />
+              </label>
+              <label class="form-label">Tibber API-Token (optional)
+                <input id="tf-tibber-token" type="password" class="field write-ctrl" placeholder="Nur bei Tibber" />
+              </label>
             </div>
             <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
                 <button type="button" id="tf-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Tarif-Automatik"></button>
                 <span>Automatik aktiv</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+                <button type="button" id="tf-hold-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Entladesperre aktiv"></button>
+                <span>Entladesperre aktiv</span>
               </label>
               <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="saveTariffConfig()">Tarif-Einstellungen speichern</button>
             </div>
@@ -293,12 +309,21 @@
               <div class="timeline-inner" id="sched-timeline"></div>
             </div>
             <div class="chip-row" id="sched-slot-chips" style="margin:12px 0;"></div>
+            <div id="sched-slot0-hint" class="muted hidden" style="font-size:12px;margin-bottom:10px;padding:8px 12px;border-radius:12px;background:var(--md-warn-container);color:var(--md-warn-text);">
+              Hinweis: Slot 0 wird vom Wechselrichter ignoriert – bitte Slots 1–9 verwenden.
+            </div>
             <div class="card-low">
               <div class="card-header">
                 <strong id="sched-editor-title">Slot 1</strong>
-                <div style="display:flex;align-items:center;gap:10px;">
-                  <span class="muted" style="font-size:12px;">Aktiv</span>
-                  <button type="button" id="sched-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Slot aktiv"></button>
+                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="muted" style="font-size:12px;">Wochentage nutzen</span>
+                    <button type="button" id="sched-use-days-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Wochentage verwenden"></button>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="muted" style="font-size:12px;">Aktiv</span>
+                    <button type="button" id="sched-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Slot aktiv"></button>
+                  </div>
                 </div>
               </div>
               <div class="grid-4" style="margin-bottom:12px;">
@@ -321,9 +346,12 @@
                   <button type="button" class="btn btn-danger btn-sm write-ctrl" onclick="deleteScheduleSlot()">Löschen</button>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="muted" style="font-size:12px;margin-right:4px;">Tage:</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="muted" style="font-size:12px;">Tage:</span>
                 <div id="sched-days" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+                <button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="setSchedDayMask(0x7F)">Alle</button>
+                <button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="setSchedDayMask(0x1F)">Mo–Fr</button>
+                <button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="setSchedDayMask(0x60)">Sa–So</button>
               </div>
             </div>
           </div>
@@ -338,20 +366,31 @@
                 <div class="param-row"><span>Min. SOC (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-min" type="number" min="5" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xCE266F0F', numVal('p-soc-min')/100)">Setzen</button></div></div>
                 <div class="param-row"><span>Max. SOC (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-max" type="number" min="10" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x97997C93', numVal('p-soc-max')/100)">Setzen</button></div></div>
                 <div class="param-row"><span>Insel-Min. SOC (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-isl" type="number" min="5" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x8EBF9574', numVal('p-soc-isl')/100)">Setzen</button></div></div>
+                <div class="param-row"><span>SOC-Zielwert (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-target" type="number" min="5" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xD1DFC969', numVal('p-soc-target')/100)">Setzen</button></div></div>
                 <div class="param-row"><span>SOC-Strategie</span><div style="display:flex;gap:6px;"><select id="p-soc-strat" class="field write-ctrl" style="width:170px;"><option value="0">SOC Target</option><option value="1">Konstant</option><option value="2">Extern</option><option value="3">Morgens min.</option><option value="4">Intern</option></select><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF168B748', parseInt(el('p-soc-strat').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Externe Erzeuger nutzen (Balkonkraftwerk / Netz)</span><button type="button" id="p-use-grid-sw" class="m3-switch write-ctrl" onclick="toggleUseGridPower()" aria-label="Externe Erzeuger nutzen"></button></div>
+                <div class="param-row"><span>Kalibrier-Intervall (Tage)</span><div style="display:flex;gap:6px;"><input id="p-cal-int" type="number" min="7" max="365" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x93C0C2E2', parseInt(el('p-cal-int').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Kalibrier-Vorlaufzeit (Tage)</span><div style="display:flex;gap:6px;"><input id="p-cal-adv" type="number" min="0" max="30" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x672552DC', parseInt(el('p-cal-adv').value,10))">Setzen</button></div></div>
                 <div class="param-row"><span>Kalibr.-Ladeleistung (W)</span><div style="display:flex;gap:6px;"><input id="p-cal-chg" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF393B7B0', numVal('p-cal-chg'))">Setzen</button></div></div>
                 <div class="param-row"><span>Kalibr.-Entladeleistung (W)</span><div style="display:flex;gap:6px;"><input id="p-cal-dis" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xB53DA92D', numVal('p-cal-dis'))">Setzen</button></div></div>
               </div>
             </div>
 
             <div class="card">
-              <div class="card-header"><h2 class="card-title">Überschuss-Relais &amp; Display</h2></div>
+              <div class="card-header"><h2 class="card-title">Überschuss-Relais, Anlage &amp; Display</h2></div>
               <div style="display:flex;flex-direction:column;gap:8px;">
                 <div class="param-row"><span>Relais-Modus</span><div style="display:flex;gap:6px;"><select id="p-rel-mode" class="field write-ctrl" style="width:150px;"><option value="0">Aus</option><option value="1">Alarm</option><option value="2">Last / Überschuss</option></select><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x5EE03C45', parseInt(el('p-rel-mode').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Relais-Auswertung</span><div style="display:flex;gap:6px;"><select id="p-rel-eval" class="field write-ctrl" style="width:170px;"><option value="0">Netzleistung</option><option value="1">Netz + Batterieladung</option></select><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF42D4DD0', parseInt(el('p-rel-eval').value,10))">Setzen</button></div></div>
                 <div class="param-row"><span>Einschalt-Schwelle (W)</span><div style="display:flex;gap:6px;"><input id="p-rel-on" type="number" step="50" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xBCC6F92F', numVal('p-rel-on'))">Setzen</button></div></div>
                 <div class="param-row"><span>Ausschalt-Schwelle (W)</span><div style="display:flex;gap:6px;"><input id="p-rel-off" type="number" step="50" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xE52B89FA', numVal('p-rel-off'))">Setzen</button></div></div>
-                <div class="param-row"><span>Display-Helligkeit (0–255)</span><div style="display:flex;gap:6px;"><input id="p-disp-b" type="number" min="0" max="255" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x29BDA75F', parseInt(el('p-disp-b').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Einschalt-Verzögerung (s)</span><div style="display:flex;gap:6px;"><input id="p-rel-ond" type="number" step="1" min="0" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x7689BE6A', numVal('p-rel-ond'))">Setzen</button></div></div>
+                <div class="param-row"><span>Ausschalt-Verzögerung (s)</span><div style="display:flex;gap:6px;"><input id="p-rel-offd" type="number" step="1" min="0" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x2E0C6220', numVal('p-rel-offd'))">Setzen</button></div></div>
+                <div class="param-row"><span>PV-Peakleistung (Wp)</span><div style="display:flex;gap:6px;"><input id="p-max-solar" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x4BC0F974', numVal('p-max-solar'))">Setzen</button></div></div>
                 <div class="param-row"><span>Max. Einspeiseleistung (W)</span><div style="display:flex;gap:6px;"><input id="p-max-feed" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF473BC5E', numVal('p-max-feed'))">Setzen</button></div></div>
+                <div class="param-row"><span>Einspeisebegrenzung (%)</span><div style="display:flex;gap:6px;"><input id="p-pwr-red" type="number" step="0.5" min="0" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xFE1AA500', numVal('p-pwr-red')/100)">Setzen</button></div></div>
+                <div class="param-row"><span>Display-Helligkeit (0–255)</span><div style="display:flex;gap:6px;"><input id="p-disp-b" type="number" min="0" max="255" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x29BDA75F', parseInt(el('p-disp-b').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Display-Kontrast (0–255)</span><div style="display:flex;gap:6px;"><input id="p-disp-c" type="number" min="0" max="255" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF247BB16', parseInt(el('p-disp-c').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Display drehen (180°)</span><button type="button" id="p-disp-rot-sw" class="m3-switch write-ctrl" onclick="toggleDisplayRotate()" aria-label="Display drehen"></button></div>
               </div>
             </div>
           </div>
@@ -372,6 +411,8 @@
               <div class="grid-2" style="margin-bottom:12px;">
                 <label class="form-label">Strompreis (ct/kWh)<input id="ec-grid" type="number" step="0.1" class="field write-ctrl tabular" /></label>
                 <label class="form-label">Einspeisevergütung (ct/kWh)<input id="ec-feed" type="number" step="0.1" class="field write-ctrl tabular" /></label>
+                <label class="form-label">Anlagenkosten (€)<input id="ec-cost" type="number" step="100" min="0" class="field write-ctrl tabular" /></label>
+                <div class="card-low" style="padding:8px 12px;"><div class="muted" style="font-size:12px;">Amortisation</div><div class="tabular" id="econ-amort" style="font-weight:600;">—</div></div>
               </div>
               <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="saveEconomics()">Tarife speichern</button>
             </div>
@@ -379,7 +420,11 @@
             <div class="card">
               <div class="card-header">
                 <h2 class="card-title">SQLite-Langzeitarchiv</h2>
-                <div style="display:flex;gap:8px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <div class="seg-group">
+                    <button type="button" class="seg-btn active" data-arc="daily" onclick="setArchiveView('daily')">Tage</button>
+                    <button type="button" class="seg-btn" data-arc="monthly" onclick="setArchiveView('monthly')">Monate</button>
+                  </div>
                   <button type="button" class="btn btn-tonal btn-sm" onclick="loadArchive()">Aktualisieren</button>
                   <a class="btn btn-primary-tonal btn-sm" href="/api/archive/export.csv">CSV-Export</a>
                 </div>
@@ -389,15 +434,44 @@
                 <div class="card-low"><div class="muted" style="font-size:12px;">Datenbankgröße</div><div class="tabular" id="arc-size" style="font-size:18px;font-weight:600;">—</div></div>
               </div>
               <div class="table-wrap">
-                <table><thead><tr><th>Tag</th><th class="num">PV kWh</th><th class="num">Haus kWh</th><th class="num">Bezug kWh</th><th class="num">Ersp. €</th></tr></thead><tbody id="arc-daily-body"></tbody></table>
+                <table><thead id="arc-thead"><tr><th>Tag</th><th class="num">PV kWh</th><th class="num">Haus kWh</th><th class="num">Bezug kWh</th><th class="num">Ersp. €</th></tr></thead><tbody id="arc-daily-body"></tbody></table>
               </div>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header">
+              <h2 class="card-title">Wechselrichter-Verlaufsdaten (Datenlogger)</h2>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-tonal btn-sm" onclick="exportTimeseriesCsv()">CSV</button>
+                <button type="button" class="btn btn-tonal btn-sm" onclick="exportTimeseriesJson()">JSON</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;">
+              <label class="form-label" style="flex:2;min-width:220px;">Kanal
+                <select id="ts-channel" class="field"></select>
+              </label>
+              <label class="form-label" style="min-width:150px;">Bis Datum
+                <input id="ts-end-date" type="date" class="field tabular" />
+              </label>
+              <button type="button" class="btn btn-filled btn-sm" onclick="fetchTimeseries()">Aus WR laden</button>
+            </div>
+            <div id="ts-status" class="muted" style="font-size:12px;margin-bottom:8px;">Liest Daten direkt aus dem internen Ringspeicher des Wechselrichters.</div>
+            <div class="table-wrap" style="margin-bottom:10px;">
+              <svg id="ts-chart" viewBox="0 0 600 180" style="width:100%;min-width:300px;height:auto;"></svg>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table><thead><tr><th>Zeitstempel (WR)</th><th class="num">Wert</th></tr></thead><tbody id="ts-table-body"></tbody></table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
               <h2 class="card-title">Wechselrichter Ereignis-Historie</h2>
-              <button type="button" class="btn btn-tonal btn-sm" onclick="fetchEventLog()">Aus WR laden</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-tonal btn-sm" onclick="fetchEventLog(false)">Aus WR laden</button>
+                <button type="button" class="btn btn-tonal btn-sm" id="btn-older-events" onclick="fetchEventLog(true)" disabled>Ältere laden</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table><thead><tr><th>Zeit</th><th>Typ</th><th>Element</th><th class="num">Alt/Wert 1</th><th class="num">Neu/Wert 2</th></tr></thead><tbody id="event-log-body"></tbody></table>
@@ -420,6 +494,12 @@
             </div>
           </div>
           <div class="card">
+            <div class="card-header"><h2 class="card-title">Energiebilanzen (kWh)</h2></div>
+            <div class="table-wrap">
+              <table><thead><tr><th>Zähler</th><th class="num">Heute</th><th class="num">Monat</th><th class="num">Jahr</th><th class="num">Gesamt</th></tr></thead><tbody id="energy-balance-body"></tbody></table>
+            </div>
+          </div>
+          <div class="card">
             <div class="card-header"><h2 class="card-title">Netzwerk &amp; Datenschutz-Check</h2></div>
             <div class="grid-4" id="net-privacy-tiles"></div>
           </div>
@@ -429,8 +509,14 @@
         <section id="view-explorer" class="view-section hidden">
           <div class="card">
             <div class="card-header">
-              <input id="oid-search" type="search" class="field" style="max-width:340px;" placeholder="Suche nach Name, OID (0x…) oder Beschreibung…" oninput="renderRegistry()" />
-              <select id="oid-group" class="field" style="max-width:200px;" onchange="renderRegistry()"><option value="">Alle Gruppen</option></select>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1;">
+                <input id="oid-search" type="search" class="field" style="max-width:340px;" placeholder="Suche nach Name, OID (0x…) oder Beschreibung…" oninput="renderRegistry()" />
+                <select id="oid-group" class="field" style="max-width:200px;" onchange="renderRegistry()"><option value="">Alle Gruppen</option></select>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <span class="badge" id="oid-write-hint">Schreiben im Heiphoss-Modus</span>
+                <button type="button" class="btn btn-tonal btn-sm" onclick="readVisibleOids()">Sichtbare lesen (max. 35)</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table><thead><tr><th>OID</th><th>Name</th><th>Typ</th><th>Letzter Wert</th><th>Aktion</th></tr></thead><tbody id="oid-table-body"></tbody></table>
@@ -440,14 +526,23 @@
 
         <!-- 8. RCT-PROXY -->
         <section id="view-proxy" class="view-section hidden">
-          <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div>
-              <div style="font-weight:600;">Integrierter RCT TCP-Proxy</div>
-              <div class="muted tabular" style="font-size:12px;" id="proxy-subtitle">—</div>
+          <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-weight:600;">Integrierter RCT TCP-Proxy</div>
+                <div class="muted tabular" style="font-size:12px;" id="proxy-subtitle">—</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="muted" style="font-size:12px;">Read-Only</span>
+                <button type="button" id="proxy-ro-sw" class="m3-switch write-ctrl" onclick="toggleProxyReadOnly()" aria-label="Proxy Read-Only"></button>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:10px;">
-              <span class="muted" style="font-size:12px;">Read-Only</span>
-              <button type="button" id="proxy-ro-sw" class="m3-switch write-ctrl" onclick="toggleProxyReadOnly()" aria-label="Proxy Read-Only"></button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+              <label class="form-label" style="flex:1;min-width:240px;">Write-Allow-IPs (Komma-getrennt bei aktivem Read-Only)
+                <input id="px-allow-ips" type="text" class="field write-ctrl tabular" placeholder="192.168.178.10, 192.168.178.20" />
+              </label>
+              <button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="saveProxyAllowIps()">Speichern</button>
+              <span class="badge tabular" id="px-cache-ttl">Cache: — / —</span>
             </div>
           </div>
           <div class="grid-4">
@@ -509,7 +604,10 @@
             <div class="card">
               <div class="card-header">
                 <h2 class="card-title">Komplett-Snapshots</h2>
-                <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="captureSnapshot()">Snapshot erstellen</button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <input id="snap-label" type="text" class="field write-ctrl" style="width:160px;padding:6px 10px;" placeholder="z. B. Vor FW-Update" />
+                  <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="captureSnapshot()">Snapshot erstellen</button>
+                </div>
               </div>
               <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;" id="snapshots-list"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -518,16 +616,19 @@
                 <button type="button" class="btn btn-tonal btn-sm" onclick="compareSnapshots()">Vergleichen</button>
               </div>
               <div class="table-wrap" style="margin-top:8px;">
-                <table><thead><tr><th>Parameter</th><th>A</th><th>B</th></tr></thead><tbody id="diff-body"></tbody></table>
+                <table><thead><tr><th>Parameter</th><th>A</th><th>B</th><th>Aktion</th></tr></thead><tbody id="diff-body"></tbody></table>
               </div>
             </div>
             <div class="card">
               <div class="card-header">
                 <h2 class="card-title">Vor-Schreib-Backups</h2>
-                <button type="button" class="btn btn-tonal btn-sm" onclick="loadBackups()">Aktualisieren</button>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-tonal btn-sm" onclick="loadBackups()">Aktualisieren</button>
+                  <button type="button" class="btn btn-danger btn-sm write-ctrl" onclick="clearAllBackups()">Liste leeren</button>
+                </div>
               </div>
               <div class="table-wrap">
-                <table><thead><tr><th>Zeit</th><th>Parameter</th><th>Wert</th></tr></thead><tbody id="backups-body"></tbody></table>
+                <table><thead><tr><th>Zeit</th><th>Parameter</th><th>Alt → Neu</th><th>Aktion</th></tr></thead><tbody id="backups-body"></tbody></table>
               </div>
             </div>
           </div>

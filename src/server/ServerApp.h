@@ -83,8 +83,6 @@ private:
     QJsonObject buildStateJson(const HttpRequest& req) const;
     QJsonObject buildAuthStatusJson(const HttpRequest& req) const;
     QJsonObject buildServerConfigJson() const;
-    void savePreWriteBackupIfKnown(quint32 oid, const QVariant& newVal, AccessRole role);
-    QString formatVariantDisplay(quint32 oid, const QVariant& v) const;
     void maybeRunTariffAutomation();
 
     ServerConfig m_cfg;
@@ -108,6 +106,7 @@ private:
     QVector<PowerPoint> m_powerHistory;
     QVector<ServerLogLine> m_logs;
     QVector<EventLogEntry> m_lastEventLog;
+    bool m_appendEventLog = false;
     quint32 m_lastTsOid = 0;
     QVector<TimeseriesPoint> m_lastTimeseries;
     QVector<OidReadResult> m_lastOidResults;

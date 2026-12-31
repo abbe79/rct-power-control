@@ -36,6 +36,36 @@
     discovered: [],
   };
 
+  const LOGGER_CHANNELS = [
+    { label: 'Minuten – PV String A (Wh)', oidName: 'logger.minutes_ea_log_ts', unit: 'Wh', bar: false },
+    { label: 'Minuten – PV String B (Wh)', oidName: 'logger.minutes_eb_log_ts', unit: 'Wh', bar: false },
+    { label: 'Minuten – WR AC Erzeugung (Wh)', oidName: 'logger.minutes_eac_log_ts', unit: 'Wh', bar: false },
+    { label: 'Minuten – Hausverbrauch (Wh)', oidName: 'logger.minutes_eload_log_ts', unit: 'Wh', bar: false },
+    { label: 'Minuten – Netzbezug (Wh)', oidName: 'logger.minutes_egrid_load_log_ts', unit: 'Wh', bar: false },
+    { label: 'Minuten – Netzeinspeisung (Wh)', oidName: 'logger.minutes_egrid_feed_log_ts', unit: 'Wh', bar: false },
+    { label: 'Minuten – Batterie SOC (%)', oidName: 'logger.minutes_soc_log_ts', unit: '%', bar: false },
+    { label: 'Minuten – Batterietemperatur (°C)', oidName: 'logger.minutes_temp_bat_log_ts', unit: '°C', bar: false },
+    { label: 'Minuten – Netzspannung L1 (V)', oidName: 'logger.minutes_ul1_log_ts', unit: 'V', bar: false },
+    { label: 'Tage – PV String A (Wh)', oidName: 'logger.day_ea_log_ts', unit: 'Wh', bar: true },
+    { label: 'Tage – PV String B (Wh)', oidName: 'logger.day_eb_log_ts', unit: 'Wh', bar: true },
+    { label: 'Tage – WR AC Erzeugung (Wh)', oidName: 'logger.day_eac_log_ts', unit: 'Wh', bar: true },
+    { label: 'Tage – Hausverbrauch (Wh)', oidName: 'logger.day_eload_log_ts', unit: 'Wh', bar: true },
+    { label: 'Tage – Netzbezug (Wh)', oidName: 'logger.day_egrid_load_log_ts', unit: 'Wh', bar: true },
+    { label: 'Tage – Netzeinspeisung (Wh)', oidName: 'logger.day_egrid_feed_log_ts', unit: 'Wh', bar: true },
+    { label: 'Monate – WR AC Erzeugung (Wh)', oidName: 'logger.month_eac_log_ts', unit: 'Wh', bar: true },
+    { label: 'Monate – Hausverbrauch (Wh)', oidName: 'logger.month_eload_log_ts', unit: 'Wh', bar: true },
+    { label: 'Monate – Netzbezug (Wh)', oidName: 'logger.month_egrid_load_log_ts', unit: 'Wh', bar: true },
+    { label: 'Jahre – WR AC Erzeugung (Wh)', oidName: 'logger.year_eac_log_ts', unit: 'Wh', bar: true },
+  ];
+
+  let archiveView = 'daily';
+  let lastArchiveData = null;
+  let lastTimeseriesPts = [];
+  let lastTimeseriesMeta = LOGGER_CHANNELS[0];
+  let lastVisibleOids = [];
+  let lastDiffRows = [];
+  let lastDiffPathA = '';
+
   let registry = [];
   let oidLastValues = {};
   let currentView = 'overview';
@@ -500,12 +530,19 @@
       : (s.socStrategyLabel || 'Normal');
 
     const tc = (state.tariff && state.tariff.config) || {};
-    if (document.activeElement !== el('tf-surcharge')) {
+    if (document.activeElement !== el('tf-surcharge') && document.activeElement !== el('tf-tibber-token') &&
+        document.activeElement !== el('tf-target-soc') && document.activeElement !== el('tf-power') &&
+        document.activeElement !== el('tf-hold-max')) {
       el('tf-provider').value = String(tc.provider ?? 0);
       el('tf-surcharge').value = tc.surchargeCtKwh ?? 14.5;
       el('tf-vat').value = tc.vatPct ?? 19;
       el('tf-charge-max').value = tc.chargeMaxCt ?? 20;
+      el('tf-target-soc').value = tc.chargeTargetSoc ?? 85;
+      el('tf-power').value = tc.chargePowerW ?? 2500;
+      el('tf-hold-max').value = tc.holdMaxCt ?? 25;
       el('tf-enabled-sw').classList.toggle('on', !!tc.enabled);
+      el('tf-hold-sw').classList.toggle('on', tc.holdDischargeEnabled !== false);
+      el('tf-tibber-token').placeholder = tc.hasTibberToken ? 'Gespeichert (leer lassen zum Behalten)' : 'Nur bei Tibber';
     }
 
     const slots = (state.tariff && state.tariff.slots) || [];
@@ -536,13 +573,21 @@
 
   window.saveTariffConfig = async () => {
     try {
-      await api('POST', '/api/tariff/config', {
+      const payload = {
         enabled: el('tf-enabled-sw').classList.contains('on'),
         provider: Number(el('tf-provider').value),
         surchargeCtKwh: Number(el('tf-surcharge').value),
         vatPct: Number(el('tf-vat').value),
         chargeMaxCt: Number(el('tf-charge-max').value),
-      });
+        chargeTargetSoc: Number(el('tf-target-soc').value),
+        chargePowerW: Number(el('tf-power').value),
+        holdDischargeEnabled: el('tf-hold-sw').classList.contains('on'),
+        holdMaxCt: Number(el('tf-hold-max').value),
+      };
+      const tok = el('tf-tibber-token').value.trim();
+      if (tok) payload.tibberToken = tok;
+      await api('POST', '/api/tariff/config', payload);
+      el('tf-tibber-token').value = '';
       showSnack('Tarif-Einstellungen gespeichert.');
     } catch (e) { showSnack(e.message); }
   };
@@ -562,16 +607,27 @@
       el('p-soc-min').value = Math.round(s.batterySocMinPct || 0);
       el('p-soc-max').value = Math.round(s.batterySocMaxPct || 97);
       el('p-soc-isl').value = Math.round(s.batterySocMinIslandPct || 7);
+      el('p-soc-target').value = Math.round(s.socTargetSetPct || 0);
       el('p-soc-strat').value = String(s.socStrategyCode ?? 4);
+      el('p-use-grid-sw').classList.toggle('on', !!s.useGridPowerEnable);
+      el('p-cal-int').value = s.batteryCalibIntervalDays ?? 90;
+      el('p-cal-adv').value = s.batteryCalibDaysInAdvance ?? 0;
       el('p-cal-chg').value = Math.round(s.batteryCalibChargeW || 0);
       el('p-cal-dis').value = Math.round(s.batteryCalibDischargeW || 0);
       if (s.relay) {
         el('p-rel-mode').value = String(s.relay.mode ?? 0);
+        el('p-rel-eval').value = String(s.relay.evalValue ?? 0);
         el('p-rel-on').value = Math.round(s.relay.onThresholdW || 0);
         el('p-rel-off').value = Math.round(s.relay.offThresholdW || 0);
+        el('p-rel-ond').value = Math.round(s.relay.onDelayS || 0);
+        el('p-rel-offd').value = Math.round(s.relay.offDelayS || 0);
       }
-      el('p-disp-b').value = s.displayBrightness ?? 128;
+      el('p-max-solar').value = Math.round(s.maxSolarWp || 0);
       el('p-max-feed').value = Math.round(s.maxGridFeedW || 0);
+      el('p-pwr-red').value = Number(((s.powerReductionRatio ?? 1) * 100).toFixed(1));
+      el('p-disp-b').value = s.displayBrightness ?? 128;
+      el('p-disp-c').value = s.displayContrast ?? 128;
+      el('p-disp-rot-sw').classList.toggle('on', !!s.displayRotated);
     }
     renderSchedule();
   }
@@ -614,6 +670,8 @@
       index: idx, valid: false, enabled: true, mode: 0, useWeekdays: true, weekdayMask: 0x7F, timeOfDaySec: 3600, paramValue: 2000
     };
     el('sched-editor-title').textContent = `Slot ${idx} (schedule[${idx}])`;
+    el('sched-slot0-hint').classList.toggle('hidden', idx !== 0);
+    el('sched-use-days-sw').classList.toggle('on', s.valid ? !!s.useWeekdays : true);
     el('sched-enabled-sw').classList.toggle('on', s.valid ? !!s.enabled : true);
     el('sched-mode').value = String(s.mode ?? 0);
     const hh = String(Math.floor((s.timeOfDaySec || 0) / 3600)).padStart(2, '0');
@@ -634,6 +692,11 @@
 
   window.toggleEditDay = i => {
     editSlotDays[i] = !editSlotDays[i];
+    renderEditDays();
+  };
+
+  window.setSchedDayMask = mask => {
+    editSlotDays = DAYS.map((_, i) => !!(mask & (1 << i)));
     renderEditDays();
   };
 
@@ -659,7 +722,7 @@
         valid: true,
         enabled: el('sched-enabled-sw').classList.contains('on'),
         mode,
-        useWeekdays: true,
+        useWeekdays: el('sched-use-days-sw').classList.contains('on'),
         weekdayMask: mask,
         timeOfDaySec: (hh * 3600) + (mm * 60),
         paramValue: mode === 2 ? rawVal / 100 : (mode === 3 ? 0 : rawVal),
@@ -682,6 +745,20 @@
     } catch (e) { showSnack(e.message); }
   };
 
+  window.toggleUseGridPower = async () => {
+    const sw = el('p-use-grid-sw');
+    const next = !sw.classList.contains('on');
+    sw.classList.toggle('on', next);
+    await writeParam('0x36A9E9A6', next);
+  };
+
+  window.toggleDisplayRotate = async () => {
+    const sw = el('p-disp-rot-sw');
+    const next = !sw.classList.contains('on');
+    sw.classList.toggle('on', next);
+    await writeParam('0x67BF3003', next ? 1 : 0);
+  };
+
   window.saveToFlash = async () => {
     try {
       await api('POST', '/api/flash');
@@ -698,6 +775,16 @@
     el('econ-year').textContent = `${fmtNum(yr.totalBenefitEur || 0, 2)} €`;
     if (document.activeElement !== el('ec-grid')) el('ec-grid').value = (ec.config && ec.config.gridPriceCtKwh) ?? 32;
     if (document.activeElement !== el('ec-feed')) el('ec-feed').value = (ec.config && ec.config.feedInCtKwh) ?? 8.2;
+    if (document.activeElement !== el('ec-cost')) el('ec-cost').value = (ec.config && ec.config.systemCostEur) ?? 0;
+    const cost = Number((ec.config && ec.config.systemCostEur) || 0);
+    const benefit = Number(tot.totalBenefitEur || 0);
+    if (cost > 0) {
+      const pct = Math.min(100, (benefit / cost) * 100);
+      const rest = Math.max(0, cost - benefit);
+      el('econ-amort').textContent = `${fmtNum(pct, 1)} % (Rest ${fmtNum(rest, 0)} €)`;
+    } else {
+      el('econ-amort').textContent = 'Kosten eintragen';
+    }
   }
 
   window.saveEconomics = async () => {
@@ -705,33 +792,155 @@
       state.economics = await api('POST', '/api/economics', {
         gridPriceCtKwh: Number(el('ec-grid').value),
         feedInCtKwh: Number(el('ec-feed').value),
+        systemCostEur: Number(el('ec-cost').value) || 0,
       });
       renderEconomics();
       showSnack('Tarife gespeichert.');
     } catch (e) { showSnack(e.message); }
   };
 
+  window.setArchiveView = view => {
+    archiveView = view;
+    document.querySelectorAll('[data-arc]').forEach(b => b.classList.toggle('active', b.dataset.arc === view));
+    renderArchiveTable();
+  };
+
+  function renderArchiveTable() {
+    if (!lastArchiveData) return;
+    const thead = el('arc-thead');
+    const tbody = el('arc-daily-body');
+    if (archiveView === 'monthly') {
+      thead.innerHTML = '<tr><th>Monat</th><th class="num">Tage</th><th class="num">PV kWh</th><th class="num">Haus kWh</th><th class="num">Ersp. €</th></tr>';
+      const rows = (lastArchiveData.monthly || []).slice(-24).reverse();
+      tbody.innerHTML = rows.length
+        ? rows.map(r => `<tr><td>${esc(r.yearMonth)}</td><td class="num">${r.days}</td><td class="num">${fmtNum(r.pvKwh, 1)}</td><td class="num">${fmtNum(r.loadKwh, 1)}</td><td class="num">${fmtNum(r.savingsEur, 2)}</td></tr>`).join('')
+        : '<tr><td colspan="5" class="muted">Noch keine Archiv-Monate aufgezeichnet.</td></tr>';
+    } else {
+      thead.innerHTML = '<tr><th>Tag</th><th class="num">PV kWh</th><th class="num">Haus kWh</th><th class="num">Bezug kWh</th><th class="num">Ersp. €</th></tr>';
+      const rows = (lastArchiveData.daily || []).slice(-14).reverse();
+      tbody.innerHTML = rows.length
+        ? rows.map(r => `<tr><td>${esc(r.day)}</td><td class="num">${fmtNum(r.pvKwh, 1)}</td><td class="num">${fmtNum(r.loadKwh, 1)}</td><td class="num">${fmtNum(r.gridLoadKwh, 1)}</td><td class="num">${fmtNum(r.savingsEur, 2)}</td></tr>`).join('')
+        : '<tr><td colspan="5" class="muted">Noch keine Archiv-Tage aufgezeichnet.</td></tr>';
+    }
+  }
+
   window.loadArchive = async () => {
     try {
-      const a = await api('GET', '/api/archive/summary');
-      el('arc-samples').textContent = String(a.samples ?? 0);
-      el('arc-size').textContent = `${fmtNum((a.sizeBytes || 0) / (1024 * 1024), 2)} MB`;
-      const daily = (a.daily || []).slice(-14).reverse();
-      el('arc-daily-body').innerHTML = daily.length
-        ? daily.map(r => `<tr><td>${esc(r.day)}</td><td class="num">${fmtNum(r.pvKwh, 1)}</td><td class="num">${fmtNum(r.loadKwh, 1)}</td><td class="num">${fmtNum(r.gridLoadKwh, 1)}</td><td class="num">${fmtNum(r.savingsEur, 2)}</td></tr>`).join('')
-        : `<tr><td colspan="5" class="muted">Noch keine Archiv-Tage aufgezeichnet.</td></tr>`;
+      lastArchiveData = await api('GET', '/api/archive/summary');
+      el('arc-samples').textContent = String(lastArchiveData.samples ?? 0);
+      el('arc-size').textContent = `${fmtNum((lastArchiveData.sizeBytes || 0) / (1024 * 1024), 2)} MB`;
+      renderArchiveTable();
     } catch (e) { showSnack(e.message); }
   };
 
-  window.fetchEventLog = async () => {
-    try { await api('POST', '/api/history/events', {}); showSnack('Ereignis-Historie wird aus WR geladen…'); }
-    catch (e) { showSnack(e.message); }
+  function initTimeseriesControls() {
+    const sel = el('ts-channel');
+    if (sel && sel.options.length === 0) {
+      sel.innerHTML = LOGGER_CHANNELS.map((c, i) => `<option value="${i}">${esc(c.label)}</option>`).join('');
+    }
+    const dt = el('ts-end-date');
+    if (dt && !dt.value) {
+      dt.value = new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  window.fetchTimeseries = async () => {
+    initTimeseriesControls();
+    const idx = Number(el('ts-channel').value) || 0;
+    const ch = LOGGER_CHANNELS[idx] || LOGGER_CHANNELS[0];
+    lastTimeseriesMeta = ch;
+    const dateVal = el('ts-end-date').value || new Date().toISOString().slice(0, 10);
+    const endSec = Math.floor(new Date(`${dateVal}T23:59:59Z`).getTime() / 1000);
+    el('ts-status').textContent = `Lade „${ch.label}“ vom Wechselrichter…`;
+    try {
+      await api('POST', '/api/history/timeseries', { oidName: ch.oidName, endEpochSec: endSec });
+    } catch (e) {
+      el('ts-status').textContent = `Fehler: ${e.message}`;
+      showSnack(e.message);
+    }
+  };
+
+  function renderTimeseries() {
+    const pts = lastTimeseriesPts || [];
+    const svg = el('ts-chart');
+    const tbody = el('ts-table-body');
+    if (pts.length === 0) {
+      svg.innerHTML = '<text x="300" y="94" text-anchor="middle" fill="var(--md-on-muted)" font-size="13">Keine Datenpunkte geladen.</text>';
+      tbody.innerHTML = '<tr><td colspan="2" class="muted">Kanal wählen und „Aus WR laden“ klicken.</td></tr>';
+      return;
+    }
+    const w = 600, h = 180, pl = 52, pr = 12, pt = 14, pb = 26;
+    const iw = w - pl - pr, ih = h - pt - pb;
+    const maxV = Math.max(1, ...pts.map(p => Math.abs(p.v || 0)));
+    const yFor = v => pt + ih - (Math.max(0, v) / maxV) * ih;
+    let bodySvg = '';
+    if (lastTimeseriesMeta.bar) {
+      const bw = Math.max(2, (iw / pts.length) - 2);
+      bodySvg = pts.map((p, i) => {
+        const x = pl + (i / pts.length) * iw;
+        const y = yFor(p.v || 0);
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, pt + ih - y).toFixed(1)}" rx="2" fill="#2d9cdb" fill-opacity="0.82"/>`;
+      }).join('');
+    } else {
+      const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${(pl + (i / Math.max(1, pts.length - 1)) * iw).toFixed(1)} ${yFor(p.v || 0).toFixed(1)}`).join(' ');
+      bodySvg = `<path d="${d}" fill="none" stroke="#2d9cdb" stroke-width="2" stroke-linejoin="round"/>`;
+    }
+    svg.innerHTML = `
+      <line x1="${pl}" y1="${pt}" x2="${w - pr}" y2="${pt}" stroke="var(--md-outline-soft)"/>
+      <line x1="${pl}" y1="${pt + ih}" x2="${w - pr}" y2="${pt + ih}" stroke="var(--md-outline)"/>
+      <text x="${pl - 6}" y="${pt + 4}" text-anchor="end" fill="var(--md-on-muted)" font-size="12">${fmtNum(maxV, 0)}</text>
+      <text x="${pl - 6}" y="${pt + ih + 4}" text-anchor="end" fill="var(--md-on-muted)" font-size="12">0</text>
+      <text x="${pl}" y="${h - 6}" text-anchor="start" fill="var(--md-on-muted)" font-size="12">${esc(fmtDateTimeSec(pts[0].t))}</text>
+      <text x="${w - pr}" y="${h - 6}" text-anchor="end" fill="var(--md-on-muted)" font-size="12">${esc(fmtDateTimeSec(pts[pts.length - 1].t))}</text>
+      ${bodySvg}
+    `;
+    const unit = lastTimeseriesMeta.unit || '';
+    tbody.innerHTML = pts.slice(-120).reverse().map(p =>
+      `<tr><td class="tabular">${esc(fmtDateTimeSec(p.t))}</td><td class="num">${fmtNum(p.v, 2)} ${esc(unit)}</td></tr>`
+    ).join('');
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
+  }
+
+  window.exportTimeseriesCsv = () => {
+    if (!lastTimeseriesPts.length) return showSnack('Keine Verlaufsdaten geladen.');
+    const lines = ['timestamp_epoch,timestamp_iso,value,unit'];
+    lastTimeseriesPts.forEach(p => {
+      lines.push(`${p.t},${new Date(p.t * 1000).toISOString()},${p.v},${lastTimeseriesMeta.unit}`);
+    });
+    downloadFile('rct-timeseries.csv', lines.join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  window.exportTimeseriesJson = () => {
+    if (!lastTimeseriesPts.length) return showSnack('Keine Verlaufsdaten geladen.');
+    downloadFile('rct-timeseries.json', JSON.stringify({ channel: lastTimeseriesMeta, points: lastTimeseriesPts }, null, 2), 'application/json;charset=utf-8');
+  };
+
+  window.fetchEventLog = async (older = false) => {
+    try {
+      const payload = { append: !!older };
+      if (older && state.eventLog && state.eventLog.length > 0) {
+        payload.endEpochSec = state.eventLog[state.eventLog.length - 1].timestampSec;
+      }
+      await api('POST', '/api/history/events', payload);
+      showSnack(older ? 'Lade ältere Ereignisse…' : 'Ereignis-Historie wird aus WR geladen…');
+    } catch (e) { showSnack(e.message); }
   };
 
   function renderEventLog() {
     const rows = state.eventLog || [];
+    el('btn-older-events').disabled = rows.length === 0;
     el('event-log-body').innerHTML = rows.length
-      ? rows.slice(0, 60).map(e => `<tr><td class="tabular">${esc(fmtDateTimeSec(e.timestampSec))}</td><td>${esc(e.typeLabel)}</td><td>${esc(e.elem2Label)}</td><td class="num">${e.elem3}</td><td class="num">${e.elem4}</td></tr>`).join('')
+      ? rows.slice(0, 120).map(e => `<tr><td class="tabular">${esc(fmtDateTimeSec(e.timestampSec))}</td><td>${esc(e.typeLabel)}</td><td>${esc(e.elem2Label)}</td><td class="num">${e.elem3}</td><td class="num">${e.elem4}</td></tr>`).join('')
       : `<tr><td colspan="5" class="muted">Noch keine Ereignisse geladen.</td></tr>`;
   }
 
@@ -759,6 +968,16 @@
       ['Cloud-Server', np.connectToServer ? 'Aktiv' : 'Aus'],
       ['Service-Zugang', np.connectToService ? 'Aktiv' : 'Aus'],
     ].map(([k, v]) => `<div class="card-low"><div class="muted" style="font-size:12px;">${k}</div><div class="tabular" style="font-weight:600;">${esc(v)}</div></div>`).join('');
+
+    el('energy-balance-body').innerHTML = [
+      ['PV-Erzeugung', s.pvDayTotalKwh, s.ePvMonth, s.ePvYear, s.ePvTotal],
+      ['AC Wechselrichter', s.eAcDay, s.eAcMonth, s.eAcYear, s.eAcTotal],
+      ['Hausverbrauch', s.eLoadDay, s.eLoadMonth, s.eLoadYear, s.eLoadTotal],
+      ['Netzbezug', s.eGridLoadDay, s.eGridLoadMonth, s.eGridLoadYear, s.eGridLoadTotal],
+      ['Netzeinspeisung', s.eGridFeedDay, s.eGridFeedMonth, s.eGridFeedYear, s.eGridFeedTotal],
+    ].map(([label, d, m, y, t]) =>
+      `<tr><td><strong>${label}</strong></td><td class="num">${fmtNum(d, 1)}</td><td class="num">${fmtNum(m, 1)}</td><td class="num">${fmtNum(y, 1)}</td><td class="num">${fmtNum(t, 1)}</td></tr>`
+    ).join('');
   }
 
   // OID Explorer
@@ -781,6 +1000,9 @@
       if (!q) return true;
       return o.id.toLowerCase().includes(q) || o.name.toLowerCase().includes(q) || (o.desc || '').toLowerCase().includes(q);
     }).slice(0, 80);
+    lastVisibleOids = matches.slice(0, 35).map(o => o.id);
+    const canHeiphoss = !!state.auth.canWrite && Number(state.auth.role) === 2;
+    el('oid-write-hint').textContent = canHeiphoss ? 'Heiphoss-Schreiben aktiv' : 'Schreiben im Heiphoss-Modus';
 
     el('oid-table-body').innerHTML = matches.map(o => {
       const val = oidLastValues[o.id] || '—';
@@ -789,7 +1011,10 @@
         <td><strong>${esc(o.name)}</strong><div class="muted">${esc(o.desc || '')}</div></td>
         <td>${esc(o.resType)}</td>
         <td class="tabular">${esc(val)}</td>
-        <td><button type="button" class="btn btn-tonal btn-sm" onclick="readSingleOid('${esc(o.id)}')">Lesen</button></td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-tonal btn-sm" onclick="readSingleOid('${esc(o.id)}')">Lesen</button>
+          <button type="button" class="btn btn-danger btn-sm" ${canHeiphoss ? '' : 'disabled'} onclick="writeOidPrompt('${esc(o.id)}','${esc(o.name)}')">Schreiben</button>
+        </td>
       </tr>`;
     }).join('');
   };
@@ -797,6 +1022,18 @@
   window.readSingleOid = async oid => {
     try { await api('POST', '/api/oids/read', { oids: [oid] }); showSnack(`Lese ${oid}…`); }
     catch (e) { showSnack(e.message); }
+  };
+
+  window.readVisibleOids = async () => {
+    if (!lastVisibleOids.length) return showSnack('Keine sichtbaren OIDs.');
+    try { await api('POST', '/api/oids/read', { oids: lastVisibleOids }); showSnack(`Lese ${lastVisibleOids.length} sichtbare OIDs…`); }
+    catch (e) { showSnack(e.message); }
+  };
+
+  window.writeOidPrompt = async (oid, name) => {
+    const val = prompt(`Neuen Wert für ${name} (${oid}) eingeben (z. B. Zahl, true/false oder hex:...):`, oidLastValues[oid] || '');
+    if (val === null) return;
+    await writeParam(oid, val);
   };
 
   // Proxy & Logs
@@ -811,6 +1048,10 @@
       ? `Port ${p.boundPort} → ${cfg.upstreamHost || '—'}:${cfg.upstreamPort || 8899} · Upstream ${p.upstreamConnected ? 'verbunden' : 'getrennt'}`
       : 'Proxy deaktiviert';
     el('proxy-ro-sw').classList.toggle('on', !!cfg.proxyReadOnly);
+    if (document.activeElement !== el('px-allow-ips')) {
+      el('px-allow-ips').value = Array.isArray(cfg.proxyWriteAllowIps) ? cfg.proxyWriteAllowIps.join(', ') : '';
+    }
+    el('px-cache-ttl').textContent = `Cache: ${cfg.liveCacheMs ?? 2500} ms / ${Math.round((cfg.slowCacheMs ?? 30000) / 1000)} s`;
 
     el('px-clients').textContent = String(clients.length);
     const pct = p.totalRequests > 0 ? Math.round((p.cacheHits / p.totalRequests) * 100) : 0;
@@ -834,6 +1075,16 @@
       state.config.proxyReadOnly = !!res.readOnly;
       renderProxy();
       showSnack(`Proxy Read-Only ${next ? 'aktiviert' : 'deaktiviert'}.`);
+    } catch (e) { showSnack(e.message); }
+  };
+
+  window.saveProxyAllowIps = async () => {
+    const ips = (el('px-allow-ips').value || '').split(',').map(s => s.trim()).filter(Boolean);
+    try {
+      await api('POST', '/api/proxy/config', { writeAllowIps: ips });
+      state.config.proxyWriteAllowIps = ips;
+      renderProxy();
+      showSnack('Write-Allow-IPs gespeichert.');
     } catch (e) { showSnack(e.message); }
   };
 
@@ -879,29 +1130,94 @@
   };
 
   window.captureSnapshot = async () => {
-    try { await api('POST', '/api/snapshots/capture', {}); showSnack('Komplett-Snapshot wird erstellt…'); }
-    catch (e) { showSnack(e.message); }
+    const label = (el('snap-label').value || '').trim();
+    try {
+      await api('POST', '/api/snapshots/capture', label ? { label } : {});
+      el('snap-label').value = '';
+      showSnack('Komplett-Snapshot wird erstellt…');
+    } catch (e) { showSnack(e.message); }
   };
 
   window.compareSnapshots = async () => {
     const a = el('diff-a').value, b = el('diff-b').value;
     if (!a || !b) return;
+    lastDiffPathA = a;
     try {
       const res = await api('GET', `/api/snapshots/diff?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}&onlyChanged=1`);
-      const rows = res.rows || [];
-      el('diff-body').innerHTML = rows.length
-        ? rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.displayA)}</td><td>${esc(r.displayB)}</td></tr>`).join('')
-        : `<tr><td colspan="3" class="muted">Keine Unterschiede.</td></tr>`;
+      lastDiffRows = res.rows || [];
+      const canWrite = !!state.auth.canWrite;
+      el('diff-body').innerHTML = lastDiffRows.length
+        ? lastDiffRows.map((r, i) => `<tr>
+            <td>${esc(r.name)}</td>
+            <td>${esc(r.displayA)}</td>
+            <td>${esc(r.displayB)}</td>
+            <td><button type="button" class="btn btn-primary-tonal btn-sm write-ctrl" ${canWrite ? '' : 'disabled'} onclick="restoreSnapshotEntry(${i})">Aus A laden</button></td>
+          </tr>`).join('')
+        : `<tr><td colspan="4" class="muted">Keine Unterschiede.</td></tr>`;
     } catch (e) { showSnack(e.message); }
   };
+
+  window.restoreSnapshotEntry = async idx => {
+    const r = lastDiffRows[idx];
+    if (!r || !lastDiffPathA) return;
+    if (!confirm(`Wert für „${r.name}“ auf „${r.displayA}“ aus Snapshot A zurücksetzen?`)) return;
+    try {
+      const res = await api('POST', '/api/snapshots/restore', { filePath: lastDiffPathA, oid: r.oid });
+      showSnack(`Snapshot-Rollback angefordert: ${res.name} → ${res.display}`);
+    } catch (e) { showSnack(e.message); }
+  };
+
+  let loadedBackups = [];
 
   window.loadBackups = async () => {
     try {
       const data = await api('GET', '/api/backups');
-      const rows = (data.backups || []).slice(0, 30);
-      el('backups-body').innerHTML = rows.length
-        ? rows.map(b => `<tr><td class="tabular">${esc(b.timestampIso)}</td><td>${esc(b.oidName)}</td><td>${esc(b.newDisplay)}</td></tr>`).join('')
-        : `<tr><td colspan="3" class="muted">Keine Backups vorhanden.</td></tr>`;
+      loadedBackups = (data.backups || []).slice(0, 50);
+      const canWrite = !!state.auth.canWrite;
+      el('backups-body').innerHTML = loadedBackups.length
+        ? loadedBackups.map((b, i) => {
+            const hasOld = b.oldValue !== null && b.oldValue !== undefined;
+            const changeTxt = `${esc(b.oldDisplay || '—')} → ${esc(b.newDisplay || '—')}`;
+            return `<tr>
+              <td class="tabular">${esc(b.timestampIso)}</td>
+              <td>${esc(b.oidName)}</td>
+              <td>${changeTxt}</td>
+              <td style="white-space:nowrap;">
+                <button type="button" class="btn btn-primary-tonal btn-sm write-ctrl" ${(!canWrite || !hasOld) ? 'disabled' : ''} onclick="restoreBackup(${i})">Wiederherstellen</button>
+                <button type="button" class="btn btn-tonal btn-sm write-ctrl" ${!canWrite ? 'disabled' : ''} onclick="deleteBackup(${i})" title="Eintrag löschen">✕</button>
+              </td>
+            </tr>`;
+          }).join('')
+        : `<tr><td colspan="4" class="muted">Keine Backups vorhanden.</td></tr>`;
+    } catch (e) { showSnack(e.message); }
+  };
+
+  window.restoreBackup = async idx => {
+    const b = loadedBackups[idx];
+    if (!b) return;
+    if (!confirm(`Alten Wert für „${b.oidName}“ (${b.oldDisplay || '—'}) wirklich wiederherstellen?`)) return;
+    try {
+      const res = await api('POST', '/api/backups/restore', { filePath: b.filePath });
+      showSnack(`Rollback angefordert: ${res.oidName} → ${res.oldDisplay}`);
+    } catch (e) { showSnack(e.message); }
+  };
+
+  window.deleteBackup = async idx => {
+    const b = loadedBackups[idx];
+    if (!b) return;
+    try {
+      await api('POST', '/api/backups/delete', { filePath: b.filePath });
+      showSnack('Backup-Eintrag gelöscht.');
+      loadBackups();
+    } catch (e) { showSnack(e.message); }
+  };
+
+  window.clearAllBackups = async () => {
+    if (!confirm('Wirklich alle gespeicherten Vor-Schreib-Backups löschen?')) return;
+    try {
+      const res = await api('POST', '/api/backups/delete', { all: true });
+      showSnack(`${res.deleted ?? 0} Backup-Einträge gelöscht.`);
+      loadBackups();
     } catch (e) { showSnack(e.message); }
   };
 
@@ -962,11 +1278,13 @@
     sse.addEventListener('write', ev => {
       const d = JSON.parse(ev.data);
       showSnack(d.message || (d.ok ? 'Gespeichert.' : 'Schreiben fehlgeschlagen.'));
+      if (currentView === 'server') loadBackups();
     });
 
     sse.addEventListener('batchWrite', ev => {
       const d = JSON.parse(ev.data);
       showSnack(d.summary || (d.ok ? 'Batch gespeichert.' : 'Batch fehlgeschlagen.'));
+      if (currentView === 'server') loadBackups();
     });
 
     sse.addEventListener('oidsRead', ev => {
@@ -979,6 +1297,18 @@
       const d = JSON.parse(ev.data);
       if (d.ok) { state.eventLog = d.entries || []; renderEventLog(); }
       else showSnack(d.error || 'Fehler beim Laden der Ereignis-Historie.');
+    });
+
+    sse.addEventListener('timeseries', ev => {
+      const d = JSON.parse(ev.data);
+      if (d.ok) {
+        lastTimeseriesPts = d.points || [];
+        el('ts-status').textContent = `Geladen: ${lastTimeseriesPts.length} Datenpunkte für „${lastTimeseriesMeta.label}“.`;
+        renderTimeseries();
+      } else {
+        el('ts-status').textContent = `Fehler: ${d.error || 'Unbekannt'}`;
+        showSnack(d.error || 'Fehler beim Laden der Verlaufsdaten.');
+      }
     });
 
     sse.addEventListener('snapshot', ev => {
@@ -1025,5 +1355,6 @@
   }
 
   initTheme();
+  initTimeseriesControls();
   loadInitial();
 })();

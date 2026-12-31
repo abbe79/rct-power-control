@@ -456,12 +456,15 @@ void ServerApp::wireSignals() {
     connect(&m_controller, &RctController::eventLogReady, this,
             [this](const QVector<EventLogEntry>& entries, const QString& error) {
                 if (error.isEmpty()) {
-                    m_lastEventLog = entries;
+                    m_lastEventLog = m_appendEventLog
+                        ? RctProtocol::mergeEventLog(m_lastEventLog, entries)
+                        : entries;
                 }
+                m_appendEventLog = false;
                 QJsonObject o;
                 o[QStringLiteral("ok")] = error.isEmpty();
                 o[QStringLiteral("error")] = error;
-                o[QStringLiteral("entries")] = JsonSerializer::eventLogToJson(entries);
+                o[QStringLiteral("entries")] = JsonSerializer::eventLogToJson(m_lastEventLog);
                 m_http.broadcastEvent(QStringLiteral("events"), compactJson(o));
             });
 
@@ -545,27 +548,6 @@ HttpResponse ServerApp::requireWrite(const HttpRequest& req) const {
 
 AccessRole ServerApp::currentRole(const HttpRequest& req) const {
     return m_auth.sessionRole(sessionToken(req));
-}
-
-QString ServerApp::formatVariantDisplay(quint32 oid, const QVariant& v) const {
-    const auto info = findOidById(oid);
-    if (info) return RctProtocol::formatValue(*info, v);
-    return v.toString();
-}
-
-void ServerApp::savePreWriteBackupIfKnown(quint32 oid, const QVariant& newVal, AccessRole role) {
-    const auto info = findOidById(oid);
-    BackupRecord rec;
-    rec.timestampIso = QDateTime::currentDateTime().toString(Qt::ISODate);
-    rec.host = m_cfg.upstreamHost;
-    rec.role = accessRoleName(role);
-    rec.oid = oid;
-    rec.oidName = info ? info->name : JsonSerializer::oidHex(oid);
-    rec.dataType = info ? dataTypeName(info->requestType) : QStringLiteral("UNKNOWN");
-    rec.newValue = newVal;
-    rec.newDisplay = formatVariantDisplay(oid, newVal);
-    rec.oldDisplay = QStringLiteral("(über Web-UI)");
-    ConfigBackupManager::savePreWriteBackup(rec);
 }
 
 void ServerApp::maybeRunTariffAutomation() {
@@ -845,6 +827,76 @@ void ServerApp::registerRoutes() {
         return HttpResponse::jsonObj(200, o);
     });
 
+    m_http.route(QStringLiteral("POST"), QStringLiteral("/api/backups/restore"), [this](const HttpRequest& req) {
+        const HttpResponse authRes = requireWrite(req);
+        if (authRes.status != 200) return authRes;
+        bool ok = false;
+        const QJsonObject body = req.jsonBody(&ok);
+        if (!ok) return HttpResponse::error(400, QStringLiteral("Ungültiges JSON."));
+        const QString filePath = body.value(QStringLiteral("filePath")).toString();
+        if (filePath.isEmpty()) return HttpResponse::error(400, QStringLiteral("Dateipfad fehlt."));
+
+        const auto list = ConfigBackupManager::listBackups();
+        bool found = false;
+        BackupRecord rec;
+        for (const auto& item : list) {
+            if (item.filePath == filePath) {
+                rec = item;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return HttpResponse::error(404, QStringLiteral("Backup-Eintrag nicht gefunden."));
+        if (!rec.oldValue.isValid() || rec.oldValue.isNull()) {
+            return HttpResponse::error(400, QStringLiteral("Backup enthält keinen wiederherstellbaren Alt-Wert."));
+        }
+
+        const AccessRole role = currentRole(req);
+        m_controller.requestWriteParameter(rec.oid, rec.oldValue, role);
+        appendLog(QStringLiteral("INFO"),
+                  QStringLiteral("Backup-Rollback angefordert: %1 → %2").arg(rec.oidName, rec.oldDisplay));
+
+        QJsonObject o;
+        o[QStringLiteral("ok")] = true;
+        o[QStringLiteral("oid")] = JsonSerializer::oidHex(rec.oid);
+        o[QStringLiteral("oidName")] = rec.oidName;
+        o[QStringLiteral("oldDisplay")] = rec.oldDisplay;
+        return HttpResponse::jsonObj(200, o);
+    });
+
+    m_http.route(QStringLiteral("POST"), QStringLiteral("/api/backups/delete"), [this](const HttpRequest& req) {
+        const HttpResponse authRes = requireWrite(req);
+        if (authRes.status != 200) return authRes;
+        bool ok = false;
+        const QJsonObject body = req.jsonBody(&ok);
+        if (!ok) return HttpResponse::error(400, QStringLiteral("Ungültiges JSON."));
+
+        if (body.value(QStringLiteral("all")).toBool(false)) {
+            int deleted = 0;
+            QDir dir(ConfigBackupManager::backupDir());
+            const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.json")}, QDir::Files);
+            for (const QFileInfo& fi : files) {
+                if (QFile::remove(fi.absoluteFilePath())) ++deleted;
+            }
+            appendLog(QStringLiteral("INFO"), QStringLiteral("Vor-Schreib-Backups geleert (%1 Dateien).").arg(deleted));
+            return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("deleted"), deleted}});
+        }
+
+        const QString filePath = body.value(QStringLiteral("filePath")).toString();
+        if (filePath.isEmpty()) return HttpResponse::error(400, QStringLiteral("Dateipfad fehlt."));
+
+        const auto list = ConfigBackupManager::listBackups();
+        bool found = false;
+        for (const auto& item : list) {
+            if (item.filePath == filePath) { found = true; break; }
+        }
+        if (!found) return HttpResponse::error(404, QStringLiteral("Backup-Eintrag nicht gefunden."));
+        if (!QFile::remove(filePath)) {
+            return HttpResponse::error(500, QStringLiteral("Backup-Datei konnte nicht gelöscht werden."));
+        }
+        return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("deleted"), 1}});
+    });
+
     m_http.route(QStringLiteral("GET"), QStringLiteral("/api/snapshots"), [this](const HttpRequest& req) {
         const HttpResponse authRes = requireRead(req);
         if (authRes.status != 200) return authRes;
@@ -865,6 +917,45 @@ void ServerApp::registerRoutes() {
         QJsonObject o;
         o[QStringLiteral("rows")] = JsonSerializer::snapshotDiffToJson(SnapshotManager::diffSnapshots(*a, *b, onlyChanged));
         return HttpResponse::jsonObj(200, o);
+    });
+
+    m_http.route(QStringLiteral("POST"), QStringLiteral("/api/snapshots/restore"), [this](const HttpRequest& req) {
+        const HttpResponse authRes = requireWrite(req);
+        if (authRes.status != 200) return authRes;
+        bool ok = false;
+        const QJsonObject body = req.jsonBody(&ok);
+        if (!ok) return HttpResponse::error(400, QStringLiteral("Ungültiges JSON."));
+        const QString filePath = body.value(QStringLiteral("filePath")).toString();
+        bool oidOk = false;
+        const quint32 targetOid = parseOidParam(body.value(QStringLiteral("oid")).toString(), &oidOk);
+        if (filePath.isEmpty() || !oidOk) {
+            return HttpResponse::error(400, QStringLiteral("filePath und gültige OID erforderlich."));
+        }
+
+        const auto list = SnapshotManager::listSnapshots();
+        bool allowed = false;
+        for (const auto& s : list) {
+            if (s.filePath == filePath) { allowed = true; break; }
+        }
+        if (!allowed) return HttpResponse::error(404, QStringLiteral("Snapshot nicht gefunden."));
+
+        const auto snap = SnapshotManager::loadSnapshot(filePath);
+        if (!snap) return HttpResponse::error(404, QStringLiteral("Snapshot konnte nicht geladen werden."));
+
+        for (const auto& e : snap->entries) {
+            if (e.oid == targetOid) {
+                m_controller.requestWriteParameter(e.oid, e.value, currentRole(req));
+                appendLog(QStringLiteral("INFO"),
+                          QStringLiteral("Snapshot-Rollback angefordert: %1 → %2").arg(e.name, e.displayText));
+                QJsonObject o;
+                o[QStringLiteral("ok")] = true;
+                o[QStringLiteral("oid")] = JsonSerializer::oidHex(e.oid);
+                o[QStringLiteral("name")] = e.name;
+                o[QStringLiteral("display")] = e.displayText;
+                return HttpResponse::jsonObj(200, o);
+            }
+        }
+        return HttpResponse::error(404, QStringLiteral("OID nicht im Snapshot enthalten."));
     });
 
     // Read trigger endpoints
@@ -899,8 +990,14 @@ void ServerApp::registerRoutes() {
         const HttpResponse authRes = requireRead(req);
         if (authRes.status != 200) return authRes;
         const QJsonObject body = req.jsonBody();
-        const qint64 endSec = static_cast<qint64>(body.value(QStringLiteral("endEpochSec")).toDouble(0.0));
-        m_controller.requestEventLog(endSec > 0 ? endSec : QDateTime::currentSecsSinceEpoch());
+        const bool append = body.value(QStringLiteral("append")).toBool(false);
+        qint64 endSec = static_cast<qint64>(body.value(QStringLiteral("endEpochSec")).toDouble(0.0));
+        if (endSec <= 0) {
+            const QDateTime nowLocal = QDateTime::currentDateTime();
+            endSec = nowLocal.toSecsSinceEpoch() + nowLocal.offsetFromUtc() + 3600;
+        }
+        m_appendEventLog = append;
+        m_controller.requestEventLog(endSec);
         return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}});
     });
 
@@ -911,11 +1008,20 @@ void ServerApp::registerRoutes() {
         const QJsonObject body = req.jsonBody(&ok);
         if (!ok) return HttpResponse::error(400, QStringLiteral("Ungültiges JSON."));
         bool oidOk = false;
-        const quint32 loggerOid = parseOidParam(body.value(QStringLiteral("oid")).toString(), &oidOk);
+        quint32 loggerOid = 0;
+        const QString oidName = body.value(QStringLiteral("oidName")).toString().trimmed();
+        if (!oidName.isEmpty()) {
+            if (const RctOidInfo* info = findOidByName(oidName)) {
+                loggerOid = info->id;
+                oidOk = true;
+            }
+        } else {
+            loggerOid = parseOidParam(body.value(QStringLiteral("oid")).toString(), &oidOk);
+        }
         if (!oidOk) return HttpResponse::error(400, QStringLiteral("Ungültige Logger-OID."));
         const qint64 endSec = static_cast<qint64>(body.value(QStringLiteral("endEpochSec")).toDouble(0.0));
         m_controller.requestTimeseries(loggerOid, endSec > 0 ? endSec : QDateTime::currentSecsSinceEpoch());
-        return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}});
+        return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("oid"), JsonSerializer::oidHex(loggerOid)}});
     });
 
     m_http.route(QStringLiteral("POST"), QStringLiteral("/api/tariff/refresh"), [this](const HttpRequest& req) {
@@ -946,7 +1052,6 @@ void ServerApp::registerRoutes() {
         const QVariant val = JsonSerializer::jsonToOidValue(oid, body.value(QStringLiteral("value")), &err);
         if (!err.isEmpty()) return HttpResponse::error(400, err);
         const AccessRole role = currentRole(req);
-        savePreWriteBackupIfKnown(oid, val, role);
         m_controller.requestWriteParameter(oid, val, role);
         return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}});
     });
@@ -967,7 +1072,6 @@ void ServerApp::registerRoutes() {
             QString err;
             const QVariant val = JsonSerializer::jsonToOidValue(oid, io.value(QStringLiteral("value")), &err);
             if (!err.isEmpty()) return HttpResponse::error(400, err);
-            savePreWriteBackupIfKnown(oid, val, role);
             items.append(BatchWriteItem{oid, val, io.value(QStringLiteral("currentDisplay")).toString()});
         }
         if (items.isEmpty()) return HttpResponse::error(400, QStringLiteral("Keine gültigen Parameter im Batch."));
@@ -1023,7 +1127,6 @@ void ServerApp::registerRoutes() {
             return HttpResponse::error(400, QStringLiteral("Unbekanntes Preset: %1").arg(id));
         }
 
-        for (const auto& it : items) savePreWriteBackupIfKnown(it.oid, it.value, role);
         m_controller.requestWriteBatch(items, role);
         return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("preset"), id}});
     });
@@ -1051,7 +1154,6 @@ void ServerApp::registerRoutes() {
         const QByteArray encoded = RctProtocol::encodeScheduleSlot(slot);
         const quint32 oid = RctProtocol::scheduleOidForSlot(idx);
         const AccessRole role = currentRole(req);
-        savePreWriteBackupIfKnown(oid, encoded, role);
         m_controller.requestWriteParameter(oid, encoded, role);
         return HttpResponse::jsonObj(200, QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("index"), idx}});
     });
