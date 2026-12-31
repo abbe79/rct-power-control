@@ -124,7 +124,7 @@ Lokal über TCP Port `8899` · ohne Cloud · Linux, Windows & macOS
 
 * **Lokale Verbindung ohne Cloud:** Direkte Kommunikation über TCP Port `8899` inkl. LAN-Suche und Polling-Pause.
 * **Monitoring & Diagnose:** Live-Energiefluss, 3-Phasen-Daten, 96-Zellen-Heatmap, Verlaufsdaten, Ereignis-/Fehlerhistorie und PDF/HTML-Bericht.
-* **Eingebauter RCT-Proxy & Container:** Bündelt mehrere Clients (z. B. Desktop-App und Home Assistant) über eine einzige Wechselrichter-Verbindung — direkt in der App oder als Docker-/MikroTik-RB5009-Container ([Anleitung](docker/rct-proxy/README.md)).
+* **Eingebauter RCT-Proxy & Container:** Bündelt mehrere Clients (z. B. Desktop-App und Home Assistant) über eine einzige Wechselrichter-Verbindung — direkt in der App, als minimaler Proxy-Container ([Anleitung](docker/rct-proxy/README.md)) oder als Server-Container mit Web-UI, Archiv und Proxy ([Anleitung](docker/rct-power-control-server/README.md)).
 * **Energiemanagement & Tarife:** 1-Klick-Szenarien (Sommer, Winter, Wallbox, Notstrom, Zwangsladung), Überschuss-Relais, Zeitpläne und optionale aWATTar-/Tibber-Strompreis-Steuerung.
 * **Auswertung & Archiv:** Lokaler Euro-/Amortisations-Rechner und SQLite-Langzeitarchiv mit CSV-Export.
 * **Einstellungen & Backups:** 3 Berechtigungsstufen (*Benutzer*, *Installateur*, *Heiphoss*), Batterie-Kalibrierung, vollständiger Parameter-Explorer, automatische Backups vor Änderungen, Snapshots mit Diff-Ansicht und Rollback.
@@ -186,6 +186,18 @@ brew install qtbase qtsvg
 open dist   # enthält "RCT Power Control.app"
 ```
 Das Paket enthält Qt und läuft ohne Homebrew. Es ist nur ad hoc signiert und an die macOS-Version des Build-Rechners gebunden. Beim ersten Start fragt macOS nach dem Zugriff auf das lokale Netzwerk.
+
+### RCT Power Control Server (Web-UI + Proxy, ARM64 / AMD64)
+
+```bash
+docker pull ghcr.io/mastertryce/rct-power-control-server:latest
+docker run -d --name rct-power-control-server --restart unless-stopped \
+  -p 8080:8080 -p 8899:8899 \
+  -v ./data:/data \
+  -e RCT_UPSTREAM=192.168.178.100:8899 \
+  ghcr.io/mastertryce/rct-power-control-server:latest
+```
+Web-UI unter `http://<SERVER-IP>:8080`, Proxy unter `<SERVER-IP>:8899`. Anleitung für Umgebungsvariablen, Passwort-Einrichtung, Docker Compose und MikroTik RB5009: [docker/rct-power-control-server/README.md](docker/rct-power-control-server/README.md).
 
 ### RCT-Proxy Container (ARM64 / AMD64)
 
