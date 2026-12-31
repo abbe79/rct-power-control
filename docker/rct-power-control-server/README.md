@@ -70,7 +70,7 @@ docker build -f docker/rct-power-control-server/Dockerfile -t rct-power-control-
 ```routeros
 /interface/veth/add name=veth-rct-server address=192.168.178.251/24 gateway=192.168.178.1
 /interface/bridge/port/add bridge=bridge interface=veth-rct-server
-/container/mounts/add name=rct-server-data src=usb1/rct-server-data dst=/data
+/container/mounts/add list=rct-server-data src=usb1/rct-server-data dst=/data
 ```
 
 ### 2. Umgebungsvariablen anlegen (RouterOS ≥ 7.20)
@@ -80,13 +80,13 @@ docker build -f docker/rct-power-control-server/Dockerfile -t rct-power-control-
 /container/envs/add list=rct-server key=RCT_PROXY_READ_ONLY value=false
 /container/envs/add list=rct-server key=TZ value=Europe/Berlin
 ```
-> *Hinweis für ältere RouterOS-Versionen (`< 7.20`):* `name=rct-server` statt `list=rct-server` und im nächsten Schritt `envlist=rct-server` statt `envlists=rct-server` verwenden.
+> *Hinweis für ältere RouterOS-Versionen (`< 7.20`):* `name=` statt `list=` (bei `envs` und `mounts`) sowie `envlist=` / `mounts=` statt `envlists=` / `mountlists=` verwenden.
 
 ### 3a. Container aus GHCR laden
 ```routeros
 /container/config/set registry-url=https://ghcr.io tmpdir=usb1/tmp-container
 /container/add remote-image=mastertryce/rct-power-control-server:latest \
-  interface=veth-rct-server envlists=rct-server mounts=rct-server-data \
+  interface=veth-rct-server envlists=rct-server mountlists=rct-server-data \
   root-dir=usb1/rct-server-root start-on-boot=yes logging=yes
 ```
 
@@ -94,7 +94,7 @@ docker build -f docker/rct-power-control-server/Dockerfile -t rct-power-control-
 Lade `rct-power-control-server-arm64.tar` von den [Releases](https://github.com/mastertryce/rct-power-control/releases/latest) herunter, kopiere sie auf `usb1/` und importiere sie:
 ```routeros
 /container/add file=usb1/rct-power-control-server-arm64.tar \
-  interface=veth-rct-server envlists=rct-server mounts=rct-server-data \
+  interface=veth-rct-server envlists=rct-server mountlists=rct-server-data \
   root-dir=usb1/rct-server-root start-on-boot=yes logging=yes
 ```
 
