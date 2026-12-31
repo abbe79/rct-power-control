@@ -71,7 +71,7 @@
   let currentView = 'overview';
   let cellMetric = 'mv';
   let selectedCellKey = '';
-  let selectedSlotIdx = 1;
+  let selectedSlotIdx = 0;
   let editSlotDays = [true, true, true, true, true, true, true];
   let sse = null;
   let snackTimer = null;
@@ -670,7 +670,6 @@
       index: idx, valid: false, enabled: true, mode: 0, useWeekdays: true, weekdayMask: 0x7F, timeOfDaySec: 3600, paramValue: 2000
     };
     el('sched-editor-title').textContent = `Slot ${idx} (schedule[${idx}])`;
-    el('sched-slot0-hint').classList.toggle('hidden', idx !== 0);
     el('sched-use-days-sw').classList.toggle('on', s.valid ? !!s.useWeekdays : true);
     el('sched-enabled-sw').classList.toggle('on', s.valid ? !!s.enabled : true);
     el('sched-mode').value = String(s.mode ?? 0);
