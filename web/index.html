@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RCT Power Control Web</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop M3 Navigation Drawer -->
+    <aside class="nav-drawer" aria-label="Hauptnavigation">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3l7 4v10l-7 4-7-4V7l7-4z" stroke="#10b981" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M13 7l-4 6h4l-2 4 5-6h-4l1-4z" fill="#eb980e"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">RCT Power Control</div>
+          <div class="brand-sub" id="drawer-device-sub">Web · Server v1.4.0</div>
+        </div>
+      </div>
+
+      <button type="button" class="m3-fab" onclick="navigate('energy')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="color:var(--c-pv)">
+          <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>
+        </svg>
+        Sofort-Zwangsladung
+      </button>
+
+      <div class="nav-group-label">Live &amp; Auswertung</div>
+      <button type="button" class="nav-item active" data-view="overview" onclick="navigate('overview')">Übersicht</button>
+      <button type="button" class="nav-item" data-view="battery" onclick="navigate('battery')">Batterie &amp; Zellen</button>
+      <button type="button" class="nav-item" data-view="energy" onclick="navigate('energy')">Energiemanagement</button>
+      <button type="button" class="nav-item" data-view="history" onclick="navigate('history')">Historie, Euro &amp; Archiv</button>
+
+      <div class="nav-group-label">Gerät &amp; Diagnose</div>
+      <button type="button" class="nav-item" data-view="settings" onclick="navigate('settings')">Einstellungen &amp; Zeitpläne</button>
+      <button type="button" class="nav-item" data-view="grid" onclick="navigate('grid')">Netz &amp; Diagnose</button>
+      <button type="button" class="nav-item" data-view="explorer" onclick="navigate('explorer')">OID-Explorer <span class="nav-badge" id="nav-oid-count">897</span></button>
+
+      <div class="nav-group-label">Server &amp; Sicherung</div>
+      <button type="button" class="nav-item" data-view="proxy" onclick="navigate('proxy')">RCT-Proxy <span class="nav-badge" id="nav-proxy-clients">0</span></button>
+      <button type="button" class="nav-item" data-view="server" onclick="navigate('server')">Backups, Snapshots &amp; Server</button>
+
+      <div class="drawer-footer">
+        <div class="drawer-footer-row"><span class="muted">Wechselrichter</span><span class="tabular" id="footer-upstream">—</span></div>
+        <div class="drawer-footer-row"><span class="muted">Proxy</span><span class="tabular" id="footer-proxy">—</span></div>
+        <div class="drawer-footer-row"><span class="muted">Live-Stream</span><span id="footer-sse">—</span></div>
+      </div>
+    </aside>
+
+    <!-- Main Content Pane -->
+    <div class="content-pane">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <h1 class="top-bar-title" id="topbar-title">Übersicht</h1>
+          <span class="status-pill" id="conn-pill">
+            <span class="dot" id="conn-dot"></span>
+            <span id="conn-text">Verbinde…</span>
+          </span>
+        </div>
+        <div class="top-bar-actions">
+          <button type="button" class="btn-icon" onclick="pollNow(true, true)" title="Jetzt lesen" aria-label="Jetzt lesen">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>
+            </svg>
+          </button>
+          <button type="button" class="btn-icon" onclick="toggleTheme()" title="Hell/Dunkel umschalten" aria-label="Design umschalten">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+            </svg>
+          </button>
+          <select id="role-select" class="field hidden" style="width:auto;padding:7px 12px;border-radius:9999px;" onchange="changeRole(this.value)" aria-label="Rolle">
+            <option value="0">Benutzer</option>
+            <option value="1">Installateur</option>
+            <option value="2">Heiphoss</option>
+          </select>
+          <button type="button" class="btn btn-tonal btn-sm" id="auth-btn" onclick="openAuthDialog()">Anmelden</button>
+        </div>
+      </header>
+
+      <div id="role-banner" class="role-banner hidden">
+        <span id="role-banner-text"></span>
+        <button type="button" class="btn btn-outlined btn-sm" onclick="changeRole(0)">Zurück zu Benutzer</button>
+      </div>
+
+      <main class="main-area">
+        <!-- Read-only login wall (shown only when requireAuthRead is active & logged out) -->
+        <section id="read-lock-card" class="card hidden" style="max-width:440px;margin:40px auto;">
+          <h2 class="card-title" style="margin-bottom:8px;">Anmeldung erforderlich</h2>
+          <p class="muted" style="font-size:13px;margin:0 0 14px;">Dieser Server verlangt ein Passwort zum Anzeigen der Daten.</p>
+          <button type="button" class="btn btn-filled" onclick="openAuthDialog()">Anmelden</button>
+        </section>
+
+        <!-- 1. ÜBERSICHT -->
+        <section id="view-overview" class="view-section">
+          <div id="overview-fault-banner" class="fault-banner hidden"></div>
+          <div class="grid-4">
+            <div class="card">
+              <div class="kpi-label"><span>PV-Erzeugung</span><span class="dot" style="background:var(--c-pv)"></span></div>
+              <div class="kpi-value tabular c-pv" id="kpi-pv">—</div>
+              <div class="kpi-sub tabular" id="kpi-pv-sub">String A: — · String B: —</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Hausverbrauch</span><span class="dot" style="background:var(--c-load)"></span></div>
+              <div class="kpi-value tabular c-load" id="kpi-load">—</div>
+              <div class="kpi-sub tabular" id="kpi-load-sub">L1 — · L2 — · L3 —</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>Batterie</span><span class="badge badge-ok" id="kpi-bat-state">—</span></div>
+              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">
+                <span class="kpi-value tabular c-bat" id="kpi-soc">—</span>
+                <span class="tabular" id="kpi-bat-pwr" style="font-weight:600;">—</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" id="kpi-soc-bar" style="width:0%"></div></div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span id="kpi-grid-title">Netz</span><span class="dot" id="kpi-grid-dot"></span></div>
+              <div class="kpi-value tabular" id="kpi-grid">—</div>
+              <div class="kpi-sub tabular" id="kpi-grid-sub">Autarkie heute: —</div>
+            </div>
+          </div>
+
+          <div class="grid-overview">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Energiefluss</h2>
+                <span class="badge" id="flow-op-badge">—</span>
+              </div>
+              <div style="display:flex;justify-content:center;">
+                <svg viewBox="0 0 360 274" style="width:100%;max-width:380px;height:auto;" aria-label="Energiefluss">
+                  <line x1="180" y1="70" x2="180" y2="106" stroke="var(--md-outline)" stroke-width="5" stroke-linecap="round"/>
+                  <line x1="110" y1="137" x2="150" y2="137" stroke="var(--md-outline)" stroke-width="5" stroke-linecap="round"/>
+                  <line x1="210" y1="137" x2="250" y2="137" stroke="var(--md-outline)" stroke-width="5" stroke-linecap="round"/>
+                  <line x1="180" y1="168" x2="180" y2="204" stroke="var(--md-outline)" stroke-width="5" stroke-linecap="round"/>
+                  <line id="flow-pv-line" x1="180" y1="70" x2="180" y2="106" stroke="#eb980e" stroke-width="4" stroke-linecap="round"/>
+                  <line id="flow-bat-line" x1="150" y1="137" x2="110" y2="137" stroke="#10b981" stroke-width="4" stroke-linecap="round"/>
+                  <line id="flow-load-line" x1="210" y1="137" x2="250" y2="137" stroke="#2d9cdb" stroke-width="4" stroke-linecap="round"/>
+                  <line id="flow-grid-line" x1="180" y1="168" x2="180" y2="204" stroke="#14b8a6" stroke-width="4" stroke-linecap="round"/>
+                  <rect x="112" y="10" width="136" height="60" rx="16" fill="var(--md-bg)" stroke="#eb980e" stroke-width="1.5"/>
+                  <text x="180" y="33" text-anchor="middle" fill="var(--md-on-muted)" font-size="12">PV-Anlage</text>
+                  <text id="svg-pv" x="180" y="55" text-anchor="middle" fill="#eb980e" font-size="14" font-weight="700">—</text>
+                  <rect x="6" y="104" width="104" height="66" rx="16" fill="var(--md-bg)" stroke="#10b981" stroke-width="1.5"/>
+                  <text x="58" y="126" text-anchor="middle" fill="var(--md-on-muted)" font-size="12">Batterie</text>
+                  <text id="svg-bat" x="58" y="145" text-anchor="middle" fill="#10b981" font-size="13" font-weight="700">—</text>
+                  <text id="svg-soc" x="58" y="162" text-anchor="middle" fill="var(--md-on-bg)" font-size="12">—</text>
+                  <circle cx="180" cy="137" r="30" fill="var(--md-surface-high)" stroke="var(--md-outline)" stroke-width="1.5"/>
+                  <text x="180" y="133" text-anchor="middle" fill="var(--md-on-bg)" font-size="12" font-weight="700">RCT</text>
+                  <text id="svg-model" x="180" y="149" text-anchor="middle" fill="var(--md-on-muted)" font-size="12">WR</text>
+                  <rect x="250" y="104" width="104" height="66" rx="16" fill="var(--md-bg)" stroke="#2d9cdb" stroke-width="1.5"/>
+                  <text x="302" y="127" text-anchor="middle" fill="var(--md-on-muted)" font-size="12">Haus</text>
+                  <text id="svg-load" x="302" y="149" text-anchor="middle" fill="#2d9cdb" font-size="14" font-weight="700">—</text>
+                  <rect id="svg-grid-rect" x="112" y="204" width="136" height="60" rx="16" fill="var(--md-bg)" stroke="#14b8a6" stroke-width="1.5"/>
+                  <text id="svg-grid-lbl" x="180" y="227" text-anchor="middle" fill="var(--md-on-muted)" font-size="12">Netz</text>
+                  <text id="svg-grid" x="180" y="249" text-anchor="middle" fill="#14b8a6" font-size="14" font-weight="700">—</text>
+                </svg>
+              </div>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:14px;">
+              <div>
+                <div class="card-header">
+                  <h2 class="card-title">Live-Verlauf</h2>
+                  <div class="muted" style="font-size:12px;display:flex;gap:12px;">
+                    <span><span class="dot" style="display:inline-block;background:var(--c-pv)"></span> PV</span>
+                    <span><span class="dot" style="display:inline-block;background:var(--c-load)"></span> Haus</span>
+                    <span><span class="dot" style="display:inline-block;background:var(--c-bat)"></span> Batterie</span>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <svg id="live-chart" viewBox="0 0 560 190" style="width:100%;min-width:300px;height:auto;"></svg>
+                </div>
+              </div>
+              <div class="grid-4">
+                <div class="card-low"><div class="muted" style="font-size:12px;">PV heute</div><div class="tabular c-pv" id="bal-pv-day" style="font-weight:600;font-size:15px;">—</div></div>
+                <div class="card-low"><div class="muted" style="font-size:12px;">Verbrauch heute</div><div class="tabular c-load" id="bal-load-day" style="font-weight:600;font-size:15px;">—</div></div>
+                <div class="card-low"><div class="muted" style="font-size:12px;">Einspeisung</div><div class="tabular c-grid-out" id="bal-feed-day" style="font-weight:600;font-size:15px;">—</div></div>
+                <div class="card-low"><div class="muted" style="font-size:12px;">Netzbezug</div><div class="tabular c-grid-in" id="bal-grid-day" style="font-weight:600;font-size:15px;">—</div></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. BATTERIE & ZELLEN -->
+        <section id="view-battery" class="view-section hidden">
+          <div class="card-header" style="margin-bottom:0;">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-metric="mv" onclick="setCellMetric('mv')">Spannung (mV)</button>
+              <button type="button" class="seg-btn" data-metric="temp" onclick="setCellMetric('temp')">Temp (°C)</button>
+              <button type="button" class="seg-btn" data-metric="ohm" onclick="setCellMetric('ohm')">Widerstand (mΩ)</button>
+            </div>
+            <button type="button" class="btn btn-tonal btn-sm" onclick="pollNow(true, true)">Live-Zellen jetzt lesen</button>
+          </div>
+
+          <div class="grid-6">
+            <div class="card"><div class="muted" style="font-size:12px;">SOC</div><div class="kpi-value tabular c-bat" id="bms-soc">—</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">SOH</div><div class="kpi-value tabular" id="bms-soh">—</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Zell-Spread</div><div class="kpi-value tabular" id="bms-spread">—</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Packspannung</div><div class="kpi-value tabular" id="bms-volt">—</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Temperatur</div><div class="kpi-value tabular" id="bms-temp">—</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Zyklen</div><div class="kpi-value tabular" id="bms-cycles">—</div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">96-Zellen-Heatmap</h2>
+              <span class="badge" id="cell-detail">Zelle auswählen für Details</span>
+            </div>
+            <div id="heatmap-modules" style="display:flex;flex-direction:column;gap:14px;"></div>
+          </div>
+        </section>
+
+        <!-- 3. ENERGIEMANAGEMENT -->
+        <section id="view-energy" class="view-section hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">1-Klick Batterie-Presets</h2>
+              <span class="badge" id="energy-lock-badge">Zum Schreiben anmelden</span>
+            </div>
+            <div class="chip-row" id="preset-chips"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Sofort-Zwangsladung (Netz)</h2>
+              <span class="badge" id="fc-state-badge">—</span>
+            </div>
+            <div class="grid-2" style="margin-bottom:14px;">
+              <label class="form-label">
+                <span>Ladeleistung: <strong id="fc-power-lbl" class="tabular">2500 W</strong></span>
+                <input id="fc-power" type="range" min="500" max="5000" step="100" value="2500" oninput="document.getElementById('fc-power-lbl').textContent=this.value+' W'" />
+              </label>
+              <label class="form-label">
+                <span>Hinweis</span>
+                <span class="muted">Schaltet auf Strategie Extern und setzt <code>battery_power_extern</code> negativ. Rückkehr erfolgt über Preset „Sommer“ oder „Winter“.</span>
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-filled write-ctrl" onclick="triggerForceCharge()">Zwangsladung starten</button>
+              <button type="button" class="btn btn-tonal write-ctrl" onclick="triggerPreset('summer')">Stoppen (Normalbetrieb)</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Dynamische Stromtarife (aWATTar / Tibber)</h2>
+              <button type="button" class="btn btn-tonal btn-sm" onclick="refreshTariff()">Preise laden</button>
+            </div>
+            <div class="tariff-bars" id="tariff-bars"></div>
+            <div class="muted" style="font-size:12px;margin:4px 0 12px;" id="tariff-status">Noch keine Tarifdaten geladen.</div>
+            <div class="grid-4" style="margin-bottom:12px;">
+              <label class="form-label">Anbieter
+                <select id="tf-provider" class="field write-ctrl">
+                  <option value="0">aWATTar DE</option>
+                  <option value="1">aWATTar AT</option>
+                  <option value="2">Tibber</option>
+                </select>
+              </label>
+              <label class="form-label">Aufschlag (ct/kWh)
+                <input id="tf-surcharge" type="number" step="0.1" class="field write-ctrl tabular" />
+              </label>
+              <label class="form-label">MwSt. (%)
+                <input id="tf-vat" type="number" step="0.5" class="field write-ctrl tabular" />
+              </label>
+              <label class="form-label">Ladegrenze (ct/kWh)
+                <input id="tf-charge-max" type="number" step="0.5" class="field write-ctrl tabular" />
+              </label>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+                <button type="button" id="tf-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Tarif-Automatik"></button>
+                <span>Automatik aktiv</span>
+              </label>
+              <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="saveTariffConfig()">Tarif-Einstellungen speichern</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. EINSTELLUNGEN & ZEITPLÄNE -->
+        <section id="view-settings" class="view-section hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Wochenzeitplan (10 Slots)</h2>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-tonal btn-sm" onclick="pollNow(true, false)">Aus WR lesen</button>
+              </div>
+            </div>
+            <div class="timeline-wrap">
+              <div class="timeline-inner" id="sched-timeline"></div>
+            </div>
+            <div class="chip-row" id="sched-slot-chips" style="margin:12px 0;"></div>
+            <div class="card-low">
+              <div class="card-header">
+                <strong id="sched-editor-title">Slot 1</strong>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="muted" style="font-size:12px;">Aktiv</span>
+                  <button type="button" id="sched-enabled-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Slot aktiv"></button>
+                </div>
+              </div>
+              <div class="grid-4" style="margin-bottom:12px;">
+                <label class="form-label">Modus
+                  <select id="sched-mode" class="field write-ctrl" onchange="updateSchedValueLabel()">
+                    <option value="0">Laden (W)</option>
+                    <option value="1">Entladen (W)</option>
+                    <option value="2">SOC-Ziel (%)</option>
+                    <option value="3">Intern</option>
+                  </select>
+                </label>
+                <label class="form-label">Startzeit
+                  <input id="sched-time" type="time" class="field write-ctrl tabular" />
+                </label>
+                <label class="form-label"><span id="sched-val-lbl">Leistung (W)</span>
+                  <input id="sched-val" type="number" step="50" class="field write-ctrl tabular" />
+                </label>
+                <div style="display:flex;align-items:flex-end;gap:8px;">
+                  <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="saveScheduleSlot()">Speichern</button>
+                  <button type="button" class="btn btn-danger btn-sm write-ctrl" onclick="deleteScheduleSlot()">Löschen</button>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="muted" style="font-size:12px;margin-right:4px;">Tage:</span>
+                <div id="sched-days" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Batterie &amp; Strategie</h2>
+                <button type="button" class="btn btn-danger btn-sm write-ctrl" onclick="saveToFlash()">In Flash speichern</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="param-row"><span>Min. SOC (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-min" type="number" min="5" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xCE266F0F', numVal('p-soc-min')/100)">Setzen</button></div></div>
+                <div class="param-row"><span>Max. SOC (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-max" type="number" min="10" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x97997C93', numVal('p-soc-max')/100)">Setzen</button></div></div>
+                <div class="param-row"><span>Insel-Min. SOC (%)</span><div style="display:flex;gap:6px;"><input id="p-soc-isl" type="number" min="5" max="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x8EBF9574', numVal('p-soc-isl')/100)">Setzen</button></div></div>
+                <div class="param-row"><span>SOC-Strategie</span><div style="display:flex;gap:6px;"><select id="p-soc-strat" class="field write-ctrl" style="width:170px;"><option value="0">SOC Target</option><option value="1">Konstant</option><option value="2">Extern</option><option value="3">Morgens min.</option><option value="4">Intern</option></select><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF168B748', parseInt(el('p-soc-strat').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Kalibr.-Ladeleistung (W)</span><div style="display:flex;gap:6px;"><input id="p-cal-chg" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF393B7B0', numVal('p-cal-chg'))">Setzen</button></div></div>
+                <div class="param-row"><span>Kalibr.-Entladeleistung (W)</span><div style="display:flex;gap:6px;"><input id="p-cal-dis" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xB53DA92D', numVal('p-cal-dis'))">Setzen</button></div></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Überschuss-Relais &amp; Display</h2></div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="param-row"><span>Relais-Modus</span><div style="display:flex;gap:6px;"><select id="p-rel-mode" class="field write-ctrl" style="width:150px;"><option value="0">Aus</option><option value="1">Alarm</option><option value="2">Last / Überschuss</option></select><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x5EE03C45', parseInt(el('p-rel-mode').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Einschalt-Schwelle (W)</span><div style="display:flex;gap:6px;"><input id="p-rel-on" type="number" step="50" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xBCC6F92F', numVal('p-rel-on'))">Setzen</button></div></div>
+                <div class="param-row"><span>Ausschalt-Schwelle (W)</span><div style="display:flex;gap:6px;"><input id="p-rel-off" type="number" step="50" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xE52B89FA', numVal('p-rel-off'))">Setzen</button></div></div>
+                <div class="param-row"><span>Display-Helligkeit (0–255)</span><div style="display:flex;gap:6px;"><input id="p-disp-b" type="number" min="0" max="255" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0x29BDA75F', parseInt(el('p-disp-b').value,10))">Setzen</button></div></div>
+                <div class="param-row"><span>Max. Einspeiseleistung (W)</span><div style="display:flex;gap:6px;"><input id="p-max-feed" type="number" step="100" class="field write-ctrl tabular" /><button type="button" class="btn btn-tonal btn-sm write-ctrl" onclick="writeParam('0xF473BC5E', numVal('p-max-feed'))">Setzen</button></div></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. HISTORIE, EURO & ARCHIV -->
+        <section id="view-history" class="view-section hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Euro-Rechner</h2>
+                <a class="btn btn-tonal btn-sm" href="/api/report.html" target="_blank" rel="noopener">HTML/PDF-Bericht</a>
+              </div>
+              <div class="grid-2" style="margin-bottom:12px;">
+                <div class="card-low"><div class="muted" style="font-size:12px;">Ersparnis Gesamt</div><div class="kpi-value tabular c-bat" id="econ-total">—</div></div>
+                <div class="card-low"><div class="muted" style="font-size:12px;">Ersparnis Jahr</div><div class="kpi-value tabular" id="econ-year">—</div></div>
+              </div>
+              <div class="grid-2" style="margin-bottom:12px;">
+                <label class="form-label">Strompreis (ct/kWh)<input id="ec-grid" type="number" step="0.1" class="field write-ctrl tabular" /></label>
+                <label class="form-label">Einspeisevergütung (ct/kWh)<input id="ec-feed" type="number" step="0.1" class="field write-ctrl tabular" /></label>
+              </div>
+              <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="saveEconomics()">Tarife speichern</button>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">SQLite-Langzeitarchiv</h2>
+                <div style="display:flex;gap:8px;">
+                  <button type="button" class="btn btn-tonal btn-sm" onclick="loadArchive()">Aktualisieren</button>
+                  <a class="btn btn-primary-tonal btn-sm" href="/api/archive/export.csv">CSV-Export</a>
+                </div>
+              </div>
+              <div class="grid-2" style="margin-bottom:10px;">
+                <div class="card-low"><div class="muted" style="font-size:12px;">Samples</div><div class="tabular" id="arc-samples" style="font-size:18px;font-weight:600;">—</div></div>
+                <div class="card-low"><div class="muted" style="font-size:12px;">Datenbankgröße</div><div class="tabular" id="arc-size" style="font-size:18px;font-weight:600;">—</div></div>
+              </div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Tag</th><th class="num">PV kWh</th><th class="num">Haus kWh</th><th class="num">Bezug kWh</th><th class="num">Ersp. €</th></tr></thead><tbody id="arc-daily-body"></tbody></table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Wechselrichter Ereignis-Historie</h2>
+              <button type="button" class="btn btn-tonal btn-sm" onclick="fetchEventLog()">Aus WR laden</button>
+            </div>
+            <div class="table-wrap">
+              <table><thead><tr><th>Zeit</th><th>Typ</th><th>Element</th><th class="num">Alt/Wert 1</th><th class="num">Neu/Wert 2</th></tr></thead><tbody id="event-log-body"></tbody></table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. NETZ & DIAGNOSE -->
+        <section id="view-grid" class="view-section hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Netzphasen (L1–L3)</h2><span class="badge tabular" id="grid-freq">— Hz</span></div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Phase</th><th class="num">Spannung</th><th class="num">AC WR</th><th class="num">Haus</th><th class="num">Netz</th></tr></thead><tbody id="grid-phase-body"></tbody></table>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Temperaturen &amp; Isolation</h2></div>
+              <div class="grid-2" id="diag-tiles"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">Netzwerk &amp; Datenschutz-Check</h2></div>
+            <div class="grid-4" id="net-privacy-tiles"></div>
+          </div>
+        </section>
+
+        <!-- 7. OID-EXPLORER -->
+        <section id="view-explorer" class="view-section hidden">
+          <div class="card">
+            <div class="card-header">
+              <input id="oid-search" type="search" class="field" style="max-width:340px;" placeholder="Suche nach Name, OID (0x…) oder Beschreibung…" oninput="renderRegistry()" />
+              <select id="oid-group" class="field" style="max-width:200px;" onchange="renderRegistry()"><option value="">Alle Gruppen</option></select>
+            </div>
+            <div class="table-wrap">
+              <table><thead><tr><th>OID</th><th>Name</th><th>Typ</th><th>Letzter Wert</th><th>Aktion</th></tr></thead><tbody id="oid-table-body"></tbody></table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. RCT-PROXY -->
+        <section id="view-proxy" class="view-section hidden">
+          <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600;">Integrierter RCT TCP-Proxy</div>
+              <div class="muted tabular" style="font-size:12px;" id="proxy-subtitle">—</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="muted" style="font-size:12px;">Read-Only</span>
+              <button type="button" id="proxy-ro-sw" class="m3-switch write-ctrl" onclick="toggleProxyReadOnly()" aria-label="Proxy Read-Only"></button>
+            </div>
+          </div>
+          <div class="grid-4">
+            <div class="card"><div class="muted" style="font-size:12px;">Clients</div><div class="kpi-value tabular" id="px-clients">0</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Cache-Trefferquote</div><div class="kpi-value tabular c-bat" id="px-hitrate">0 %</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Anfragen gesamt</div><div class="kpi-value tabular" id="px-reqs">0</div></div>
+            <div class="card"><div class="muted" style="font-size:12px;">Blockierte Writes</div><div class="kpi-value tabular" id="px-blocked">0</div></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">Verbundene LAN-Clients</h2></div>
+            <div class="table-wrap">
+              <table><thead><tr><th>Client-IP</th><th class="num">Port</th><th class="num">Anfragen</th><th class="num">Cache-Hits</th><th class="num">Blockiert</th></tr></thead><tbody id="px-clients-body"></tbody></table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">Server- &amp; Proxy-Protokoll</h2></div>
+            <div class="log-box" id="server-logs"></div>
+          </div>
+        </section>
+
+        <!-- 9. BACKUPS, SNAPSHOTS & SERVER -->
+        <section id="view-server" class="view-section hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Wechselrichter &amp; Server</h2>
+                <button type="button" class="btn btn-tonal btn-sm" onclick="startLanScan()">LAN-Scan</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <label class="form-label">Wechselrichter IP / Host<input id="srv-host" type="text" class="field write-ctrl tabular" placeholder="192.168.178.100" /></label>
+                <div class="grid-2">
+                  <label class="form-label">Port<input id="srv-port" type="number" class="field write-ctrl tabular" value="8899" /></label>
+                  <label class="form-label">Abfrage-Intervall (ms)<input id="srv-poll" type="number" step="500" class="field write-ctrl tabular" value="3000" /></label>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <button type="button" id="srv-proxy-sw" class="m3-switch write-ctrl" onclick="this.classList.toggle('on')" aria-label="Proxy aktiv"></button>
+                  <span style="font-size:13px;">Integrierten Proxy (Port 8899) nutzen</span>
+                </div>
+                <button type="button" class="btn btn-filled btn-sm write-ctrl" style="align-self:flex-start;" onclick="saveServerConfig()">Speichern &amp; neu verbinden</button>
+                <div id="lan-scan-results" class="muted" style="font-size:12px;"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Zugang &amp; Passwort</h2></div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div class="param-row">
+                  <span>Auch fürs Lesen anmelden</span>
+                  <button type="button" id="auth-req-read-sw" class="m3-switch write-ctrl" onclick="toggleRequireAuthRead()" aria-label="Lesen schützen"></button>
+                </div>
+                <label class="form-label">Aktuelles Passwort<input id="pw-old" type="password" class="field write-ctrl" /></label>
+                <label class="form-label">Neues Passwort (mind. 8 Zeichen)<input id="pw-new" type="password" class="field write-ctrl" /></label>
+                <button type="button" class="btn btn-tonal btn-sm write-ctrl" style="align-self:flex-start;" onclick="changePassword()">Passwort ändern</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Komplett-Snapshots</h2>
+                <button type="button" class="btn btn-filled btn-sm write-ctrl" onclick="captureSnapshot()">Snapshot erstellen</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;" id="snapshots-list"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <select id="diff-a" class="field" style="flex:1;min-width:120px;"></select>
+                <select id="diff-b" class="field" style="flex:1;min-width:120px;"></select>
+                <button type="button" class="btn btn-tonal btn-sm" onclick="compareSnapshots()">Vergleichen</button>
+              </div>
+              <div class="table-wrap" style="margin-top:8px;">
+                <table><thead><tr><th>Parameter</th><th>A</th><th>B</th></tr></thead><tbody id="diff-body"></tbody></table>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Vor-Schreib-Backups</h2>
+                <button type="button" class="btn btn-tonal btn-sm" onclick="loadBackups()">Aktualisieren</button>
+              </div>
+              <div class="table-wrap">
+                <table><thead><tr><th>Zeit</th><th>Parameter</th><th>Wert</th></tr></thead><tbody id="backups-body"></tbody></table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="Mobile Navigation">
+    <button type="button" class="bnav-btn active" data-view="overview" onclick="navigate('overview')"><span class="bnav-pill">⌂</span><span>Start</span></button>
+    <button type="button" class="bnav-btn" data-view="battery" onclick="navigate('battery')"><span class="bnav-pill">▮</span><span>Akku</span></button>
+    <button type="button" class="bnav-btn" data-view="energy" onclick="navigate('energy')"><span class="bnav-pill">⚡</span><span>Steuern</span></button>
+    <button type="button" class="bnav-btn" data-view="history" onclick="navigate('history')"><span class="bnav-pill">▤</span><span>Verlauf</span></button>
+    <button type="button" class="bnav-btn" onclick="openMoreSheet()"><span class="bnav-pill">⋯</span><span>Mehr</span></button>
+  </nav>
+
+  <!-- Mobile "Mehr" Sheet -->
+  <div id="more-sheet" class="sheet-backdrop hidden" onclick="if(event.target===this)closeMoreSheet()">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <button type="button" class="nav-item" onclick="navigate('settings');closeMoreSheet()">Einstellungen &amp; Zeitpläne</button>
+      <button type="button" class="nav-item" onclick="navigate('grid');closeMoreSheet()">Netz &amp; Diagnose</button>
+      <button type="button" class="nav-item" onclick="navigate('explorer');closeMoreSheet()">OID-Explorer</button>
+      <button type="button" class="nav-item" onclick="navigate('proxy');closeMoreSheet()">RCT-Proxy (:8899)</button>
+      <button type="button" class="nav-item" onclick="navigate('server');closeMoreSheet()">Backups, Snapshots &amp; Server</button>
+    </div>
+  </div>
+
+  <!-- Auth Dialog -->
+  <div id="auth-modal" class="modal-backdrop hidden" onclick="if(event.target===this)closeAuthDialog()">
+    <div class="dialog">
+      <h3 id="auth-dialog-title">Anmelden</h3>
+      <p class="muted" style="margin:0;font-size:13px;" id="auth-dialog-desc"></p>
+      <label class="form-label">Passwort<input id="auth-pw-input" type="password" class="field" onkeydown="if(event.key==='Enter')submitAuthDialog()" /></label>
+      <div id="auth-error" class="c-grid-in hidden" style="font-size:12px;"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-tonal" onclick="closeAuthDialog()">Abbrechen</button>
+        <button type="button" class="btn btn-filled" id="auth-submit-btn" onclick="submitAuthDialog()">Anmelden</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Snackbar -->
+  <div id="snackbar" class="snackbar hidden">
+    <span id="snackbar-text"></span>
+    <button type="button" onclick="el('snackbar').classList.add('hidden')">OK</button>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

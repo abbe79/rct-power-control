@@ -27,7 +27,10 @@ LocalArchive::~LocalArchive() {
 }
 
 QString LocalArchive::defaultDbPath() {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString envDir = qEnvironmentVariable("RCT_DATA_DIR").trimmed();
+    const QString dir = envDir.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        : envDir;
     return dir + QStringLiteral("/archive.db");
 }
 

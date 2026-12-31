@@ -12,18 +12,26 @@ HEADERS += \
     src/rct/RctRegistryData.h \
     src/rct/RctProtocol.h \
     src/rct/RctProxyServer.h \
+    src/rct/ConfigBackupManager.h \
     src/features/TariffManager.h \
     src/features/LocalArchive.h \
     src/features/HealthReportGenerator.h \
-    src/features/SnapshotManager.h
+    src/features/SnapshotManager.h \
+    src/server/AuthManager.h \
+    src/server/JsonSerializer.h \
+    src/server/HttpServer.h
 
 SOURCES += \
     src/rct/RctProtocol.cpp \
     src/rct/RctProxyServer.cpp \
+    src/rct/ConfigBackupManager.cpp \
     src/features/TariffManager.cpp \
     src/features/LocalArchive.cpp \
     src/features/HealthReportGenerator.cpp \
     src/features/SnapshotManager.cpp \
+    src/server/AuthManager.cpp \
+    src/server/JsonSerializer.cpp \
+    src/server/HttpServer.cpp \
     tests/test_rct_protocol.cpp
 
 win32 {

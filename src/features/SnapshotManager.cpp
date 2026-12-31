@@ -61,7 +61,10 @@ QVector<quint32> SnapshotManager::curatedConfigOids() {
 }
 
 QString SnapshotManager::snapshotDir() {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString envDir = qEnvironmentVariable("RCT_DATA_DIR").trimmed();
+    const QString base = envDir.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        : envDir;
     return base + QStringLiteral("/snapshots");
 }
 

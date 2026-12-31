@@ -94,6 +94,7 @@ private:
         QByteArray wireFrame;
         bool isWrite = false;
         bool expectsResponse = true;
+        int retriesLeft = 0;
         QVector<int> waiterIds;
     };
 
@@ -108,6 +109,7 @@ private:
     void onUpstreamData();
     void onUpstreamTimeout();
     void pumpQueue();
+    bool retryInFlightWriteIfPossible();
     void finishInFlight(bool ok, const QByteArray& payload, bool isLong);
     void sendToWaiters(const QVector<int>& waiterIds, const QByteArray& frame);
     bool isWriteAllowed(const QString& peerIp, quint32 oid) const;

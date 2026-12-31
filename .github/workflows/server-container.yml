@@ -1,0 +1,149 @@
+name: Build & Publish rct-power-control-server (AMD64 & ARM64)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "src/rct/**"
+      - "src/features/**"
+      - "src/server/**"
+      - "web/**"
+      - "resources/web.qrc"
+      - "rct-power-control-server.pro"
+      - "rct-protocol-tests.pro"
+      - "tests/**"
+      - "docker/rct-power-control-server/**"
+      - ".dockerignore"
+      - ".github/workflows/server-container.yml"
+  pull_request:
+    paths:
+      - "src/rct/**"
+      - "src/features/**"
+      - "src/server/**"
+      - "web/**"
+      - "resources/web.qrc"
+      - "rct-power-control-server.pro"
+      - "rct-protocol-tests.pro"
+      - "tests/**"
+      - "docker/rct-power-control-server/**"
+      - ".dockerignore"
+      - ".github/workflows/server-container.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  test-server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt6 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ make qmake6 qt6-base-dev libqt6sql6-sqlite curl
+
+      - name: Build & run unit tests
+        run: |
+          mkdir -p build/tests
+          cd build/tests
+          qmake6 ../../rct-protocol-tests.pro
+          make -j"$(nproc)"
+          ./rct-protocol-tests
+
+      - name: Build server & smoke test /api/health
+        run: |
+          mkdir -p build/server
+          cd build/server
+          qmake6 ../../rct-power-control-server.pro
+          make -j"$(nproc)"
+          ./rct-power-control-server --version
+          ./rct-power-control-server --port 18080 --no-proxy --upstream 127.0.0.1:19999 --data-dir /tmp/rct_ci_smoke &
+          SRV_PID=$!
+          trap "kill ${SRV_PID} 2>/dev/null || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:18080/api/health | grep -q '"ok":true'; then
+              echo "Health check passed"
+              exit 0
+            fi
+            sleep 0.25
+          done
+          echo "Health check failed"
+          exit 1
+
+  build-server-container:
+    needs: test-server
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build AMD64 image check (PR)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/rct-power-control-server/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: rct-power-control-server:pr
+          cache-from: type=gha
+
+      - name: Login to GHCR (main / tag)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build & Push multi-arch image to GHCR
+        if: github.event_name != 'pull_request'
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TAGS="-t ghcr.io/${OWNER}/rct-power-control-server:latest"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAGS="${TAGS} -t ghcr.io/${OWNER}/rct-power-control-server:${{ github.ref_name }}"
+          fi
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file docker/rct-power-control-server/Dockerfile \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --push \
+            ${TAGS} \
+            .
+
+      - name: Export ARM64 tarball for MikroTik RB5009
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p dist
+          docker buildx build \
+            --platform linux/arm64 \
+            --file docker/rct-power-control-server/Dockerfile \
+            --cache-from type=gha \
+            --load \
+            -t rct-power-control-server:latest \
+            .
+          docker save -o dist/rct-power-control-server-arm64.tar rct-power-control-server:latest
+          ls -lh dist/rct-power-control-server-arm64.tar
+
+      - name: Attach rct-power-control-server-arm64.tar to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/rct-power-control-server-arm64.tar --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/rct-power-control-server-arm64.tar --generate-notes
+          fi

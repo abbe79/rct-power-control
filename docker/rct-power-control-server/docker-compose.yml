@@ -1,0 +1,26 @@
+services:
+  rct-power-control-server:
+    image: ghcr.io/mastertryce/rct-power-control-server:latest
+    container_name: rct-power-control-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "8899:8899"
+    volumes:
+      - ./data:/data
+    environment:
+      # IP & Port des RCT Power Wechselrichters
+      RCT_UPSTREAM: "192.168.178.100:8899"
+      RCT_HTTP_PORT: "8080"
+      RCT_PROXY_ENABLED: "true"
+      RCT_PROXY_PORT: "8899"
+      RCT_PROXY_READ_ONLY: "false"
+      RCT_POLL_MS: "3000"
+      RCT_DATA_DIR: "/data"
+      TZ: "Europe/Berlin"
+      # Optional: Admin-Passwort vorab setzen (sonst einmalige Einrichtung im Browser)
+      # RCT_ADMIN_PASSWORD: "changeme123"
+      # Optional: Auch Lesezugriff per Login schützen
+      # RCT_REQUIRE_AUTH_READ: "false"
+      # Optional: IP-Whitelist für Proxy-Writes bei RCT_PROXY_READ_ONLY=true
+      # RCT_PROXY_WRITE_ALLOW_IPS: "192.168.178.10"

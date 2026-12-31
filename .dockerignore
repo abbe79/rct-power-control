@@ -1,0 +1,15 @@
+.git
+.github
+build
+dist
+packaging
+docs
+docker/rct-proxy
+*.AppImage
+*.tar
+*.zip
+*.pkg.tar.zst
+*.o
+*.moc
+Makefile
+.qmake.stash

@@ -26,6 +26,9 @@ RctProxyServer::RctProxyServer(QObject* parent) : QObject(parent) {
         emit logMessage(QStringLiteral("WARN"),
                         QStringLiteral("Proxy Upstream-Fehler (%1:%2): %3")
                             .arg(m_cfg.upstreamHost).arg(m_cfg.upstreamPort).arg(m_upstream.errorString()));
+        if (retryInFlightWriteIfPossible()) {
+            return;
+        }
         if (m_hasInFlight) {
             finishInFlight(false, {}, false);
         }
@@ -286,6 +289,7 @@ void RctProxyServer::handleClientFrame(ClientConn& client, const DecodedFrame& f
         req.wireFrame = RctProtocol::makeWriteFrame(frame.oid, frame.payload, isLong);
         req.isWrite = true;
         req.expectsResponse = isLoggerQuery;
+        req.retriesLeft = 1;
         req.waiterIds.append(client.id);
         m_highQueue.enqueue(req);
         pumpQueue();
@@ -313,6 +317,9 @@ void RctProxyServer::onUpstreamConnected() {
 
 void RctProxyServer::onUpstreamDisconnected() {
     m_upstreamConnecting = false;
+    if (retryInFlightWriteIfPossible()) {
+        return;
+    }
     if (m_hasInFlight) {
         finishInFlight(false, {}, false);
     }
@@ -341,6 +348,24 @@ void RctProxyServer::onUpstreamTimeout() {
     finishInFlight(false, {}, false);
 }
 
+bool RctProxyServer::retryInFlightWriteIfPossible() {
+    if (!m_running || !m_hasInFlight || !m_inFlight.isWrite || m_inFlight.retriesLeft <= 0) {
+        return false;
+    }
+    m_reqTimer.stop();
+    PendingReq retry = m_inFlight;
+    retry.retriesLeft -= 1;
+    m_hasInFlight = false;
+    m_highQueue.prepend(retry);
+    emit logMessage(QStringLiteral("INFO"),
+                    QStringLiteral("Proxy: Upstream-Verbindung unterbrochen, wiederhole Schreibbefehl für OID 0x%1 nach Reconnect.")
+                        .arg(retry.oid, 8, 16, QLatin1Char('0')).toUpper());
+    m_upstreamConnecting = false;
+    m_upstream.abort();
+    m_reconnectTimer.start(300);
+    return true;
+}
+
 void RctProxyServer::pumpQueue() {
     if (!m_running || m_hasInFlight) return;
     if (m_highQueue.isEmpty() && m_normalQueue.isEmpty()) return;
@@ -355,7 +380,13 @@ void RctProxyServer::pumpQueue() {
     m_inFlightSentMs = QDateTime::currentMSecsSinceEpoch();
     ++m_upstreamRequests;
 
-    m_upstream.write(m_inFlight.wireFrame);
+    if (m_upstream.write(m_inFlight.wireFrame) <= 0) {
+        if (retryInFlightWriteIfPossible()) {
+            return;
+        }
+        finishInFlight(false, {}, false);
+        return;
+    }
     const int waitMs = m_inFlight.expectsResponse ? qMax(300, m_cfg.upstreamTimeoutMs) : 120;
     m_reqTimer.start(waitMs);
 }

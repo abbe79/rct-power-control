@@ -5,6 +5,9 @@
 #include "rct/RctProtocol.h"
 #include "rct/RctProxyServer.h"
 #include "rct/RctRegistryData.h"
+#include "server/AuthManager.h"
+#include "server/HttpServer.h"
+#include "server/JsonSerializer.h"
 
 #include <QDateTime>
 #include <QTcpServer>
@@ -449,6 +452,170 @@ private slots:
 
         proxy.stop();
         QVERIFY(!proxy.isRunning());
+    }
+
+    void testAuthManager() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        AuthManager auth;
+        auth.init(dir.path());
+        QVERIFY(auth.needsSetup());
+        QVERIFY(auth.canRead(QString()));
+        QVERIFY(!auth.canWrite(QString()));
+
+        QString err;
+        QVERIFY(auth.setupInitialPassword(QStringLiteral("short"), &err).isEmpty());
+        QVERIFY(!err.isEmpty());
+
+        err.clear();
+        const QString tok = auth.setupInitialPassword(QStringLiteral("sicheresPass123"), &err);
+        QVERIFY2(!tok.isEmpty(), qPrintable(err));
+        QVERIFY(!auth.needsSetup());
+        QVERIFY(auth.validateSession(tok));
+        QVERIFY(auth.canWrite(tok));
+        QCOMPARE(auth.sessionRole(tok), AccessRole::User);
+
+        QVERIFY(auth.setSessionRole(tok, AccessRole::Installer));
+        QCOMPARE(auth.sessionRole(tok), AccessRole::Installer);
+
+        QVERIFY(auth.login(QStringLiteral("wrongPassword")).isEmpty());
+        const QString tok2 = auth.login(QStringLiteral("sicheresPass123"));
+        QVERIFY(!tok2.isEmpty());
+
+        // Require auth for reading
+        QVERIFY(auth.setRequireAuthRead(true));
+        QVERIFY(!auth.canRead(QString()));
+        QVERIFY(auth.canRead(tok2));
+
+        // Reload from auth.json preserves hash & requireAuthRead
+        AuthManager reloaded;
+        reloaded.init(dir.path());
+        QVERIFY(!reloaded.needsSetup());
+        QVERIFY(reloaded.requireAuthRead());
+        QVERIFY(!reloaded.login(QStringLiteral("sicheresPass123")).isEmpty());
+
+        // Change password invalidates old sessions
+        QVERIFY(!auth.changePassword(QStringLiteral("wrong"), QStringLiteral("neuesPass456")));
+        QVERIFY(auth.changePassword(QStringLiteral("sicheresPass123"), QStringLiteral("neuesPass456")));
+        QVERIFY(!auth.validateSession(tok));
+        QVERIFY(!auth.login(QStringLiteral("neuesPass456")).isEmpty());
+    }
+
+    void testProxyWriteRetry() {
+        constexpr quint32 kConfigOid = 0xCE266F0Fu;
+        QTcpServer upstream;
+        QVERIFY(upstream.listen(QHostAddress::LocalHost, 0));
+
+        int connCount = 0;
+        int writeCount = 0;
+        QObject::connect(&upstream, &QTcpServer::newConnection, &upstream, [&] {
+            while (auto* sock = upstream.nextPendingConnection()) {
+                ++connCount;
+                const int idx = connCount;
+                auto parser = QSharedPointer<FrameParser>::create();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, parser, idx, &writeCount] {
+                    const auto frames = parser->feed(sock->readAll());
+                    for (const auto& f : frames) {
+                        if (!f.crcOk) continue;
+                        if (f.command == static_cast<quint8>(Command::Write)) {
+                            if (idx == 1) {
+                                // Simulate stale socket dropping first write
+                                sock->abort();
+                                return;
+                            }
+                            ++writeCount;
+                            sock->write(RctProtocol::makeResponseFrame(f.oid, f.payload));
+                        }
+                    }
+                });
+            }
+        });
+
+        RctProxyServer proxy;
+        ProxyConfig cfg;
+        cfg.upstreamHost = QStringLiteral("127.0.0.1");
+        cfg.upstreamPort = upstream.serverPort();
+        cfg.listenAddress = QStringLiteral("127.0.0.1");
+        cfg.listenPort = 0;
+        cfg.readOnly = false;
+        cfg.upstreamTimeoutMs = 500;
+        QVERIFY(proxy.start(cfg));
+
+        QTRY_COMPARE(proxy.stats().upstreamConnected, true);
+
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, proxy.boundPort());
+        QVERIFY(client.waitForConnected(2000));
+        client.write(RctProtocol::makeWriteFrame(kConfigOid, *RctProtocol::encodeValue(RctDataType::Float, 0.15)));
+        QVERIFY(client.waitForBytesWritten(1000));
+
+        QTRY_VERIFY_WITH_TIMEOUT(writeCount == 1, 4000);
+        QVERIFY(connCount >= 2);
+        proxy.stop();
+    }
+
+    void testHttpServerRouting() {
+        QVERIFY(HttpServer::isSafeStaticPath(QStringLiteral("/index.html")));
+        QVERIFY(!HttpServer::isSafeStaticPath(QStringLiteral("/../etc/passwd")));
+        QVERIFY(!HttpServer::isSafeStaticPath(QStringLiteral("/foo\\bar")));
+
+        const auto cookies = HttpServer::parseCookies(QStringLiteral("a=1; rct_session=abc123; theme=dark"));
+        QCOMPARE(cookies.value(QStringLiteral("rct_session")), QStringLiteral("abc123"));
+
+        HttpServer srv;
+        srv.route(QStringLiteral("GET"), QStringLiteral("/api/ping"), [](const HttpRequest& req) {
+            QJsonObject o;
+            o[QStringLiteral("ok")] = true;
+            o[QStringLiteral("cookie")] = req.cookie(QStringLiteral("rct_session"));
+            o[QStringLiteral("q")] = req.query.value(QStringLiteral("x"));
+            return HttpResponse::jsonObj(200, o);
+        });
+        srv.setSseEndpoint(QStringLiteral("/api/events"), [](const HttpRequest&) { return true; });
+        QVERIFY(srv.listen(QStringLiteral("127.0.0.1"), 0));
+
+        // Test GET /api/ping with cookie & query
+        QTcpSocket sock;
+        sock.connectToHost(QHostAddress::LocalHost, srv.serverPort());
+        QVERIFY(sock.waitForConnected(1500));
+        sock.write("GET /api/ping?x=42 HTTP/1.1\r\nHost: localhost\r\nCookie: rct_session=tok99\r\n\r\n");
+        sock.waitForBytesWritten(1000);
+        QByteArray raw;
+        QTRY_VERIFY([&] {
+            if (sock.bytesAvailable() > 0) raw.append(sock.readAll());
+            return raw.contains("\"tok99\"") && raw.contains("\"42\"");
+        }());
+        QVERIFY(raw.startsWith("HTTP/1.1 200 OK"));
+
+        // Test path traversal blocked
+        QTcpSocket sock2;
+        sock2.connectToHost(QHostAddress::LocalHost, srv.serverPort());
+        QVERIFY(sock2.waitForConnected(1500));
+        sock2.write("GET /../secret HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        sock2.waitForBytesWritten(1000);
+        QByteArray raw2;
+        QTRY_VERIFY([&] {
+            if (sock2.bytesAvailable() > 0) raw2.append(sock2.readAll());
+            return raw2.contains("403");
+        }());
+
+        // Test SSE stream header & broadcast
+        QTcpSocket sseSock;
+        sseSock.connectToHost(QHostAddress::LocalHost, srv.serverPort());
+        QVERIFY(sseSock.waitForConnected(1500));
+        sseSock.write("GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        sseSock.waitForBytesWritten(1000);
+        QByteArray sseRaw;
+        QTRY_VERIFY([&] {
+            if (sseSock.bytesAvailable() > 0) sseRaw.append(sseSock.readAll());
+            return sseRaw.contains("text/event-stream");
+        }());
+        srv.broadcastEvent(QStringLiteral("telemetry"), QByteArray("{\"pv\":123}"));
+        QTRY_VERIFY([&] {
+            if (sseSock.bytesAvailable() > 0) sseRaw.append(sseSock.readAll());
+            return sseRaw.contains("event: telemetry") && sseRaw.contains("{\"pv\":123}");
+        }());
+        srv.close();
     }
 };
 

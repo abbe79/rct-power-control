@@ -11,7 +11,10 @@
 namespace rct {
 
 QString ConfigBackupManager::backupDir() {
-    QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString envDir = qEnvironmentVariable("RCT_DATA_DIR").trimmed();
+    QString base = envDir.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        : envDir;
     if (base.isEmpty()) {
         base = QDir::homePath() + QStringLiteral("/.local/share/rct-power-control");
     }

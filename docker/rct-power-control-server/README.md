@@ -1,0 +1,108 @@
+# rct-power-control-server — Web-UI, Archiv & TCP-Proxy (AMD64 & ARM64)
+
+`rct-power-control-server` bündelt die Funktionen von **RCT Power Control** in einem Headless-Container (ohne GUI-Bibliotheken):
+
+* **Web-Oberfläche & API (Port `8080`):** Responsive Material-Design-3-Oberfläche für Desktop und Smartphone (komplett offline, keine externen CDNs).
+* **Integrierter TCP-Proxy (Port `8899`):** Hält genau eine TCP-Verbindung zum Wechselrichter und teilt sie zwischen Web-UI, Archiv, Home Assistant, evcc und der RCT Power App (inkl. TTL-Cache, Request-Coalescing, Prioritäts-Warteschlange und Write-Retry).
+* **Dauerhafte Speicherung (`/data`):** SQLite-Langzeitarchiv (`archive.db`), Server-Konfiguration (`server.json`), Passwort-Hash (`auth.json`), Backups und Snapshots.
+* **Architekturen:** `linux/amd64` und `linux/arm64` (z. B. Raspberry Pi, NAS, Proxmox, MikroTik RB5009 mit angehängtem USB-Speicher).
+
+*Hinweis:* Wer ausschließlich einen minimalen TCP-Proxy (~2–3 MB) ohne Web-UI und Archiv benötigt, kann weiterhin den separaten Container `ghcr.io/mastertryce/rct-proxy` nutzen (siehe `docker/rct-proxy/`).
+
+---
+
+## Umgebungsvariablen
+
+| Variable | Standard | Beschreibung |
+| --- | --- | --- |
+| `RCT_UPSTREAM` | *(leer)* | `IP:Port` des RCT-Wechselrichters (z. B. `192.168.178.100:8899`) |
+| `RCT_HTTP_HOST` | `0.0.0.0` | Listen-Adresse für Web-UI und REST-/SSE-API |
+| `RCT_HTTP_PORT` | `8080` | Port für Web-UI und API |
+| `RCT_PROXY_ENABLED` | `true` | Integrierten TCP-Proxy aktivieren |
+| `RCT_PROXY_PORT` | `8899` | Listen-Port des integrierten TCP-Proxys |
+| `RCT_PROXY_READ_ONLY` | `false` | Blockiert externe Konfig-Writes (`logger.*` bleibt erlaubt) |
+| `RCT_PROXY_WRITE_ALLOW_IPS` | *(leer)* | Komma-getrennte IP-Liste, die trotz Read-Only schreiben darf |
+| `RCT_POLL_MS` | `3000` | Abfrage-Intervall in ms (`0` = pausiert) |
+| `RCT_DATA_DIR` | `/data` | Verzeichnis für SQLite-Archiv, Auth, Backups und Snapshots |
+| `RCT_ADMIN_PASSWORD` | *(leer)* | Optionales Admin-Passwort (überspringt die Browser-Ersteinrichtung) |
+| `RCT_REQUIRE_AUTH_READ` | `false` | Bei `true` ist auch für den Lesezugriff eine Anmeldung nötig |
+| `RCT_AUTH` | *(leer)* | Bei `disabled` wird die Authentifizierung komplett abgeschaltet |
+| `TZ` | `Europe/Berlin` | Zeitzone für Zeitstempel und Archiv |
+
+---
+
+## Passwort-Einrichtung
+
+1. **Standard (Browser):** Beim ersten Öffnen ist der Lesezugriff im LAN offen. Nach Klick auf **„Passwort setzen“** wird das Passwort (mind. 8 Zeichen) direkt im Browser vergeben. Gespeichert wird ausschließlich ein gesalzener `PBKDF2-SHA256`-Hash in `/data/auth.json`.
+2. **Vorab per Umgebungsvariable:** Wird `RCT_ADMIN_PASSWORD` gesetzt, ist das Passwort ab dem Start aktiv und die Ersteinrichtung entfällt.
+3. **Passwort vergessen:** `/data/auth.json` löschen (oder `RCT_ADMIN_PASSWORD` neu setzen) und den Container neu starten.
+
+---
+
+## Schnellstart mit Docker Compose
+
+```bash
+cd docker/rct-power-control-server
+docker compose up -d
+```
+
+Danach ist die Web-UI unter `http://<SERVER-IP>:8080` und der Proxy unter `<SERVER-IP>:8899` erreichbar.
+
+### Lokal selbst bauen
+
+Der Build-Context ist das Repository-Hauptverzeichnis:
+
+```bash
+docker build -f docker/rct-power-control-server/Dockerfile -t rct-power-control-server:latest .
+```
+
+---
+
+## Installation auf dem MikroTik RB5009 (RouterOS 7)
+
+> **Beispiel-IPs anpassen:**
+> * Wechselrichter: `192.168.178.100`
+> * Gateway (RB5009 Bridge): `192.168.178.1`
+> * Freie IP für den Container: `192.168.178.251`
+> * Externer Speicher (USB-HDD/SSD): `usb1`
+
+### 1. Virtuelle Netzwerkkarte (`veth`) & Mount anlegen
+```routeros
+/interface/veth/add name=veth-rct-server address=192.168.178.251/24 gateway=192.168.178.1
+/interface/bridge/port/add bridge=bridge interface=veth-rct-server
+/container/mounts/add name=rct-server-data src=usb1/rct-server-data dst=/data
+```
+
+### 2. Umgebungsvariablen anlegen (RouterOS ≥ 7.20)
+```routeros
+/container/envs/add list=rct-server key=RCT_UPSTREAM value=192.168.178.100:8899
+/container/envs/add list=rct-server key=RCT_PROXY_ENABLED value=true
+/container/envs/add list=rct-server key=RCT_PROXY_READ_ONLY value=false
+/container/envs/add list=rct-server key=TZ value=Europe/Berlin
+```
+> *Hinweis für ältere RouterOS-Versionen (`< 7.20`):* `name=rct-server` statt `list=rct-server` und im nächsten Schritt `envlist=rct-server` statt `envlists=rct-server` verwenden.
+
+### 3a. Container aus GHCR laden
+```routeros
+/container/config/set registry-url=https://ghcr.io tmpdir=usb1/tmp-container
+/container/add remote-image=mastertryce/rct-power-control-server:latest \
+  interface=veth-rct-server envlists=rct-server mounts=rct-server-data \
+  root-dir=usb1/rct-server-root start-on-boot=yes logging=yes
+```
+
+### 3b. Alternative: Offline-`.tar` aus den GitHub Releases
+Lade `rct-power-control-server-arm64.tar` von den [Releases](https://github.com/mastertryce/rct-power-control/releases/latest) herunter, kopiere sie auf `usb1/` und importiere sie:
+```routeros
+/container/add file=usb1/rct-power-control-server-arm64.tar \
+  interface=veth-rct-server envlists=rct-server mounts=rct-server-data \
+  root-dir=usb1/rct-server-root start-on-boot=yes logging=yes
+```
+
+### 4. Starten & prüfen
+```routeros
+/container/start [find where interface=veth-rct-server]
+/log/print where topics~"container"
+```
+
+* Web-Oberfläche: **`http://192.168.178.251:8080`**
+* TCP-Proxy (für Home Assistant, evcc, RCT Power App): **`192.168.178.251:8899`**
